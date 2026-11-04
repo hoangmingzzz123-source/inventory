@@ -19,6 +19,10 @@ const allocationMigration = fs.readFileSync(
   "supabase/migrations/20260918000000_quotation_category_allocation.sql",
   "utf8",
 )
+const quotationProcurementMigration = fs.readFileSync(
+  "supabase/migrations/20261104010000_quotation_supplier_purchase_orders.sql",
+  "utf8",
+)
 const demoMigration = fs.readFileSync(
   "supabase/migrations/20260919000000_demo_scenarios_lookups.sql",
   "utf8",
@@ -418,6 +422,32 @@ test("category quotations allocate SKUs, reserve stock, and issue only on delive
   assert.match(quotationScreen, /category_id/)
   assert.match(quotationScreen, /NEW_STOCK/)
   assert.match(quotationScreen, /awaiting delivery/i)
+})
+
+test("quotation procurement creates supplier POs and gates delivery on full receipt", () => {
+  assert.match(quotationProcurementMigration, /purchase_orders\s+add column if not exists quotation_id/)
+  assert.match(quotationProcurementMigration, /purchase_order_items\s+add column if not exists quotation_allocation_id/)
+  assert.match(quotationProcurementMigration, /purchase_orders_org_quotation_supplier_uidx/)
+  assert.match(quotationProcurementMigration, /purchase_order_items_quotation_allocation_uidx/)
+  assert.match(quotationProcurementMigration, /create or replace function guard_quotation_purchase_order_header/)
+  assert.match(quotationProcurementMigration, /Quotation purchase order cannot complete before all quantities are received/)
+  assert.match(quotationProcurementMigration, /create or replace function guard_quotation_purchase_order_item/)
+  assert.match(quotationProcurementMigration, /Purchase order line does not match its quotation allocation/)
+  const conversionBody = quotationProcurementMigration
+    .split("create or replace function convert_quotation_allocations")[1]
+    .split("create or replace function link_quotation_receipt_to_allocation")[0]
+  assert.match(conversionBody, /'Pending Approval'/)
+  assert.match(conversionBody, /quotation_id = quotation_row\.id[\s\S]*supplier_id = supplier_row\.id/)
+  assert.doesNotMatch(conversionBody, /insert into (goods_receipts|inventory_ledger)/i)
+  assert.match(quotationProcurementMigration, /insert into inventory_reservations[\s\S]*new\.qty/)
+  assert.match(quotationProcurementMigration, /lower\(linked_order\.status\) <> 'completed'/)
+  assert.match(quotationProcurementMigration, /All purchase orders for this quotation must be fully received/)
+  assert.match(quotationProcurementMigration, /awaiting procurement', 'awaiting delivery/)
+  assert.match(quotationProcurementMigration, /Cancel the quotation to cancel its linked purchase orders/)
+  assert.match(quotationProcurementMigration, /perform require_permission\('Purchase', 'approve'\)/)
+  assert.match(quotationScreen, /awaiting procurement/i)
+  assert.match(purchaseOrderScreen, /!showDetail\.quotation_id/)
+  assert.match(dataService, /items: Array\.isArray\(payload\.items\) \? payload\.items : existing\?\.items/)
 })
 
 test("category quotation references are ranked, selectable, and snapshotted", () => {

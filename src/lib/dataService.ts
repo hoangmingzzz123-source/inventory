@@ -908,7 +908,20 @@ export async function upsertPurchaseOrder(payload: Record<string, unknown>, { is
     created_by: payload.created_by ?? payload.createdBy ?? null,
     items: Array.isArray(payload.items) ? payload.items : null,
   }
-  if (isDemo) { demoUpsert(mock.purchaseOrders, { ...normalized, supplier: normalized.supplier_name, warehouse: normalized.warehouse_name, createdBy: normalized.created_by, date: normalized.date ?? formatDateKeyUtc7(), items: payload.items ?? [] }); return { error: null } }
+  if (isDemo) {
+    const existing = (mock.purchaseOrders as any[]).find(row =>
+      String(row.id ?? row.ref) === String(normalized.id ?? normalized.ref),
+    )
+    demoUpsert(mock.purchaseOrders, {
+      ...normalized,
+      supplier: normalized.supplier_name,
+      warehouse: normalized.warehouse_name,
+      createdBy: normalized.created_by,
+      date: normalized.date ?? formatDateKeyUtc7(),
+      items: Array.isArray(payload.items) ? payload.items : existing?.items ?? [],
+    })
+    return { error: null }
+  }
   if (!orgId) return { error: new Error("Authenticated organization is required") }
   const { error } = await (supabase as any).rpc("save_purchase_order", {
     p_id: normalized.id,
@@ -1695,13 +1708,41 @@ export async function receiveGoodsReceipt(payload: { sourceRef: string; receiptR
   if (isDemo) {
     if (demoGoodsReceipts.some((row: any) => row.ref === receiptRef)) return { error: new Error("Goods receipt already exists") }
     const receipt = demoUpsert(demoGoodsReceipts, { ref: receiptRef, po_ref: payload.sourceRef, warehouse_id: payload.warehouseId, warehouse_name: payload.warehouseName, supplier_name: payload.items[0]?.supplier_name ?? "", items: payload.items.length, status: "Completed" })
+    const purchaseOrder = (mock.purchaseOrders as any[]).find(row => String(row.ref ?? row.id) === String(payload.sourceRef))
     for (const item of payload.items) {
       const product = mock.products.find((row: any) => row.id === item.product_id || row.sku === item.sku || row.id.replace(/^P0/, "P-") === item.product_id)
       if (product) {
         product.qty = Number(product.qty ?? 0) + Number(item.qty ?? 0)
         demoUpsert(demoGoodsReceiptItems, { receipt_id: receipt.id, product_id: product.id, product_name: product.name, sku: product.sku, qty: Number(item.qty ?? 0), unit_cost: Number(item.cost_price ?? item.unit_cost ?? product.cost ?? 0), unit: item.sell_unit ?? item.unit ?? product.unit, supplier_id: item.supplier_id ?? null, supplier_name: item.supplier_name ?? null, batch_number: item.batch_number ?? null, manufacture_date: item.manufacture_date ?? null, expiry_date: item.expiry_date ?? null })
         demoUpsert(demoInventoryLedger, { ref: receiptRef, movement_type: "RECEIPT", product_id: product.id, product_name: product.name, sku: product.sku, warehouse_id: payload.warehouseId, warehouse_name: payload.warehouseName, qty_in: Number(item.qty ?? 0), qty_out: 0, unit_cost: Number(item.cost_price ?? item.unit_cost ?? product.cost ?? 0), batch_number: item.batch_number ?? null, manufacture_date: item.manufacture_date ?? null, expiry_date: item.expiry_date ?? null })
+        if (purchaseOrder?.quotation_id) {
+          const quotation = (mock.quotations as any[]).find(row => String(row.id) === String(purchaseOrder.quotation_id))
+          const orderItem = (purchaseOrder.items ?? []).find((row: any) => String(row.product_id) === String(product.id))
+          if (orderItem) {
+            orderItem.received_qty = toNumber(orderItem.received_qty) + Number(item.qty ?? 0)
+            orderItem.remaining_qty = Math.max(0, toNumber(orderItem.qty) - orderItem.received_qty)
+          }
+          const allocation = quotation?.allocations?.find((row: any) =>
+            row.source_type === "NEW_STOCK" && String(row.product_id) === String(product.id)
+              && String(row.supplier_id) === String(purchaseOrder.supplier_id),
+          )
+          if (allocation) {
+            allocation.received_qty = toNumber(allocation.received_qty) + Number(item.qty ?? 0)
+            ;(product as any).reserved = toNumber((product as any).reserved) + Number(item.qty ?? 0)
+            allocation.reservation_status = "ACTIVE"
+          }
+        }
       }
+    }
+    if (purchaseOrder) {
+      const hasRemaining = (purchaseOrder.items ?? []).some((item: any) => toNumber(item.remaining_qty) > 0)
+      purchaseOrder.status = hasRemaining ? "Receiving" : "Completed"
+      const quotation = (mock.quotations as any[]).find(row => String(row.id) === String(purchaseOrder.quotation_id))
+      const linkedOrders = (mock.purchaseOrders as any[]).filter(row => String(row.quotation_id) === String(purchaseOrder.quotation_id))
+      if (quotation && linkedOrders.length > 0 && linkedOrders.every(row => row.status === "Completed")
+        && (quotation.allocations ?? []).every((allocation: any) =>
+          allocation.source_type !== "NEW_STOCK" || toNumber(allocation.received_qty) >= toNumber(allocation.qty),
+        )) quotation.status = "Awaiting Delivery"
     }
     return { error: null }
   }
@@ -2385,6 +2426,7 @@ export async function convertQuotationAllocations(
   if (isDemo) {
     const quotation = (mock.quotations as any[]).find(row => String(row.id) === String(quotationId))
     if (quotation) {
+      const purchaseOrdersBySupplier = new Map<string, any>()
       const normalizedAllocations = allocations.map((allocation, index) => {
         let product = findDemoProduct(allocation.product_id)
         if (!product && allocation.new_product) {
@@ -2394,6 +2436,7 @@ export async function convertQuotationAllocations(
             sku: allocation.new_product.sku,
             barcode: allocation.new_product.barcode ?? "",
             name: allocation.new_product.name,
+            category_id: allocation.category_id,
             category: category?.name_en ?? category?.code ?? "",
             brand: allocation.new_product.brand ?? "",
             unit: allocation.new_product.unit,
@@ -2405,33 +2448,52 @@ export async function convertQuotationAllocations(
           }
           ;(mock.products as any[]).push(product)
         }
+        if (product && allocation.source_type === "STOCK") {
+          product.reserved = toNumber(product.reserved) + toNumber(allocation.qty)
+        }
         if (product && allocation.source_type === "NEW_STOCK") {
-          product.qty = toNumber(product.qty) + toNumber(allocation.qty)
-          ;(mock.importRecords as any[]).push({
-            id: `IMP-DEMO-${Date.now()}-${index}`,
-            receipt_id: `ALLOC-IN-${quotationId}`,
+          const supplierId = String(allocation.supplier_id)
+          const supplier = (mock.suppliers as any[]).find(row => String(row.id ?? row.code) === supplierId)
+          const purchaseOrder = purchaseOrdersBySupplier.get(supplierId) ?? {
+            id: `PO-${quotation.quotation_number ?? quotation.id}-${supplierId.slice(-8)}`,
+            ref: `PO-${quotation.quotation_number ?? quotation.id}-${supplierId.slice(-8)}`,
+            supplier_id: allocation.supplier_id,
+            supplier_name: supplier?.name ?? supplierId,
+            warehouse_id: quotation.warehouse_id,
+            warehouse_name: quotation.warehouse_name,
+            quotation_id: quotation.id,
+            status: "Pending Approval",
+            total: 0,
+            created_by: "Demo user",
+            items: [],
+          }
+          purchaseOrder.items.push({
+            id: `POI-DEMO-${Date.now()}-${index}`,
             product_id: product.id,
             product_name: product.name,
-            supplier_id: allocation.supplier_id,
-            supplier_name: "Allocation supplier",
-            cost_price: toNumber(allocation.unit_cost),
+            sku: product.sku,
             unit: product.unit,
-            quantity: toNumber(allocation.qty),
-            date: formatDateKeyUtc7(),
-            quotation_id: quotationId,
-            batch_number: allocation.batch_number ?? null,
-            manufacture_date: allocation.manufacture_date ?? null,
-            expiry_date: allocation.expiry_date ?? null,
+            qty: toNumber(allocation.qty),
+            unit_cost: toNumber(allocation.unit_cost),
+            received_qty: 0,
+            remaining_qty: toNumber(allocation.qty),
+            quotation_allocation_id: `ALLOC-DEMO-${Date.now()}-${index}`,
           })
+          purchaseOrder.total += toNumber(allocation.qty) * toNumber(allocation.unit_cost)
+          purchaseOrdersBySupplier.set(supplierId, purchaseOrder)
         }
         return {
           ...allocation,
           id: `ALLOC-DEMO-${Date.now()}-${index}`,
           product_id: product?.id ?? allocation.product_id,
-          reservation_status: "ACTIVE",
+          reservation_status: allocation.source_type === "STOCK" ? "ACTIVE" : "PENDING",
+          received_qty: allocation.source_type === "STOCK" ? toNumber(allocation.qty) : 0,
         }
       })
-      quotation.status = "Awaiting Delivery"
+      for (const purchaseOrder of purchaseOrdersBySupplier.values()) {
+        demoUpsert(mock.purchaseOrders, purchaseOrder)
+      }
+      quotation.status = purchaseOrdersBySupplier.size ? "Awaiting Procurement" : "Awaiting Delivery"
       quotation.allocations = normalizedAllocations
     }
     return { error: null }
@@ -2453,7 +2515,10 @@ export async function deliverQuotationAllocation(
     if (quotation) {
       for (const allocation of quotation.allocations ?? []) {
         const product = findDemoProduct(allocation.product_id)
-        if (product) product.qty = toNumber(product.qty) - toNumber(allocation.qty)
+        if (product) {
+          product.qty = toNumber(product.qty) - toNumber(allocation.qty)
+          product.reserved = Math.max(0, toNumber(product.reserved) - toNumber(allocation.qty))
+        }
         allocation.reservation_status = "CONSUMED"
       }
       quotation.status = "Delivered"
@@ -2474,6 +2539,14 @@ export async function cancelQuotationAllocation(quotationId: string, { isDemo }:
       for (const allocation of quotation.allocations ?? []) {
         if (String(allocation.reservation_status).toUpperCase() === "ACTIVE") {
           allocation.reservation_status = "RELEASED"
+          const product = findDemoProduct(allocation.product_id)
+          if (product) product.reserved = Math.max(0, toNumber(product.reserved) - toNumber(allocation.received_qty ?? allocation.qty))
+        }
+      }
+      for (const purchaseOrder of mock.purchaseOrders as any[]) {
+        if (String(purchaseOrder.quotation_id) === String(quotationId)
+          && ["Pending Approval", "Approved", "Receiving"].includes(purchaseOrder.status)) {
+          purchaseOrder.status = "Cancelled"
         }
       }
       quotation.status = "Cancelled"

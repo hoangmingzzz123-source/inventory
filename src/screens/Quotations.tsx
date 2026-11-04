@@ -1247,9 +1247,6 @@ function QuotationAllocationModal({ quotationId, onLoadLookup, vi, isDemo, orgId
       }
       if (row.source_type === "NEW_STOCK") {
         if (!row.supplier_id) return showAppToast(vi ? "Hàng nhập mới phải có nhà cung cấp" : "New stock requires a supplier")
-        const tracksBatch = row.new_product?.track_batch || product?.track_batch
-        if (tracksBatch && !row.batch_number.trim()) return showAppToast(vi ? "Sản phẩm quản lý theo lô phải có số lô" : "Batch-tracked products require a batch number")
-        if (row.manufacture_date && row.expiry_date && row.expiry_date < row.manufacture_date) return showAppToast(vi ? "Hạn dùng không được trước ngày sản xuất" : "Expiry cannot precede manufacture date")
         if (row.new_product && (!row.new_product.sku.trim() || !row.new_product.name.trim() || !row.new_product.unit.trim())) {
           return showAppToast(vi ? "SKU mới cần mã, tên và đơn vị" : "New SKU requires code, name, and unit")
         }
@@ -1264,7 +1261,10 @@ function QuotationAllocationModal({ quotationId, onLoadLookup, vi, isDemo, orgId
         expiry_date: row.expiry_date || null,
       })), { isDemo, orgId })
       if (result.error) throw result.error
-      showAppToast(vi ? "Đã phân bổ SKU và giữ chỗ tồn kho." : "SKUs allocated and inventory reserved.", "success")
+      const needsProcurement = rows.some(row => row.source_type === "NEW_STOCK")
+      showAppToast(needsProcurement
+        ? (vi ? "Đã tạo PO theo nhà cung cấp. Báo giá chờ nhận đủ hàng." : "Supplier purchase orders created. The quotation is waiting for full receipt.")
+        : (vi ? "Đã phân bổ SKU và giữ chỗ tồn kho." : "SKUs allocated and inventory reserved."), "success")
       onComplete()
     } catch (error: any) {
       showAppToast(error?.message ?? (vi ? "Không thể hoàn tất phân bổ" : "Could not complete allocation"))
@@ -1339,9 +1339,6 @@ function QuotationAllocationModal({ quotationId, onLoadLookup, vi, isDemo, orgId
                             />
                           </label>
                           <label className="text-[9px] text-slate-500">{vi ? "Giá thực nhập" : "Actual cost"}<input type="number" min={0} value={row.unit_cost} onChange={event => updateRow(row.key, { unit_cost: Math.max(0, Number(event.target.value)) })} className="mt-1 h-8 w-full rounded border bg-white px-2 text-right text-xs" /></label>
-                          <label className="text-[9px] text-slate-500">{vi ? "Số lô" : "Batch"}<input value={row.batch_number} onChange={event => updateRow(row.key, { batch_number: event.target.value })} className="mt-1 h-8 w-full rounded border bg-white px-2 text-xs" /></label>
-                          <label className="text-[9px] text-slate-500">{vi ? "Ngày SX" : "Manufactured"}<input type="date" value={row.manufacture_date} onChange={event => updateRow(row.key, { manufacture_date: event.target.value })} className="mt-1 h-8 w-full rounded border bg-white px-2 text-xs" /></label>
-                          <label className="text-[9px] text-slate-500">{vi ? "Hạn dùng" : "Expiry"}<input type="date" min={row.manufacture_date || undefined} value={row.expiry_date} onChange={event => updateRow(row.key, { expiry_date: event.target.value })} className="mt-1 h-8 w-full rounded border bg-white px-2 text-xs" /></label>
                         </>}
                       </div>
                     </div>
@@ -1524,7 +1521,7 @@ export default function Quotations() {
   const cancelAllocatedQuotation = async (quotation: any) => {
     if (operationBusy) return
     const confirmed = await confirmAppAction(
-      vi ? "Hủy báo giá và giải phóng toàn bộ tồn giữ chỗ? Hàng mới đã nhập vẫn còn trong kho." : "Cancel and release all reservations? Newly received stock remains on hand.",
+      vi ? "Hủy báo giá, giải phóng tồn giữ chỗ và hủy các PO còn mở? Hàng đã nhận vẫn còn trong kho." : "Cancel the quotation, release reservations, and cancel open POs? Received goods remain in stock.",
       { destructive: true },
     )
     if (!confirmed) return
@@ -1581,6 +1578,7 @@ export default function Quotations() {
       case "accepted": return "Chấp thuận";
       case "rejected": return "Từ chối";
       case "cancelled": return "Đã hủy";
+      case "awaiting procurement": return "Chờ nhập hàng";
       case "converted": return "Đã nhập kho";
       case "awaiting delivery": return "Chờ giao hàng";
       case "delivered": return "Đã giao hàng";
@@ -1596,6 +1594,7 @@ export default function Quotations() {
       case "accepted": return "bg-emerald-100 text-emerald-700"
       case "rejected": return "bg-red-100 text-red-700"
       case "cancelled": return "bg-slate-200 text-slate-500"
+      case "awaiting procurement": return "bg-orange-100 text-orange-800"
       case "converted": return "bg-purple-100 text-purple-700"
       case "awaiting delivery": return "bg-amber-100 text-amber-700"
       case "delivered": return "bg-indigo-100 text-indigo-700"
@@ -1658,8 +1657,9 @@ export default function Quotations() {
                         <PackageCheck size={14} />
                       </button>
                     )}
+                    {q.status.toLowerCase() === "awaiting procurement" && <a href={referenceHref("purchase-orders", q.quotation_number)} target="_blank" rel="noreferrer" title={vi ? "Xem các PO theo báo giá" : "View quotation purchase orders"} className="w-7 h-7 flex items-center justify-center rounded border bg-orange-50 text-orange-700 hover:bg-orange-100" style={{ borderColor: "var(--border)" }}><PackageCheck size={14} /></a>}
                     {can("Sales", "create") && q.status.toLowerCase() === "awaiting delivery" && <button disabled={operationBusy} onClick={() => void deliverAllocatedQuotation(q)} title={vi ? "Giao hàng và xuất kho" : "Deliver and issue stock"} className="w-7 h-7 flex items-center justify-center rounded border bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-40" style={{ borderColor: "var(--border)" }}><Truck size={14} /></button>}
-                    {can("Sales", "approve") && q.status.toLowerCase() === "awaiting delivery" && <button disabled={operationBusy} onClick={() => void cancelAllocatedQuotation(q)} title={vi ? "Hủy và giải phóng giữ chỗ" : "Cancel and release reservations"} className="w-7 h-7 flex items-center justify-center rounded border text-red-600 hover:bg-red-50 disabled:opacity-40" style={{ borderColor: "var(--border)" }}><Ban size={14} /></button>}
+                    {((q.status.toLowerCase() === "awaiting procurement" && can("Sales", "approve") && can("Purchase", "approve")) || (q.status.toLowerCase() === "awaiting delivery" && can("Sales", "approve"))) && <button disabled={operationBusy} onClick={() => void cancelAllocatedQuotation(q)} title={vi ? "Hủy báo giá và giải phóng giữ chỗ" : "Cancel quotation and release reservations"} className="w-7 h-7 flex items-center justify-center rounded border text-red-600 hover:bg-red-50 disabled:opacity-40" style={{ borderColor: "var(--border)" }}><Ban size={14} /></button>}
                     <button onClick={() => setViewingItem(q)} className="w-7 h-7 flex items-center justify-center rounded border text-slate-400 hover:text-slate-600 hover:bg-white" style={{ borderColor: "var(--border)" }} title={vi ? "Xem chi tiết" : "View Details"}>
                       <FileText size={14} />
                     </button>
@@ -1668,7 +1668,7 @@ export default function Quotations() {
                         <Edit size={14} />
                       </button>
                     )}
-                    {can("Sales", "update") && !["converted", "cancelled", "awaiting delivery", "delivered"].includes(q.status.toLowerCase()) && <button onClick={async () => { if (await confirmAppAction(vi ? "Bạn có chắc muốn hủy báo giá này?" : "Are you sure to cancel this quote?", { destructive: true })) updateStatus(q.id, "Cancelled") }} className="w-7 h-7 flex items-center justify-center rounded border text-slate-400 hover:text-red-500 hover:bg-red-50" style={{ borderColor: "var(--border)" }} title={vi ? "Hủy" : "Cancel"}>
+                    {can("Sales", "update") && !["converted", "cancelled", "awaiting procurement", "awaiting delivery", "delivered"].includes(q.status.toLowerCase()) && <button onClick={async () => { if (await confirmAppAction(vi ? "Bạn có chắc muốn hủy báo giá này?" : "Are you sure to cancel this quote?", { destructive: true })) updateStatus(q.id, "Cancelled") }} className="w-7 h-7 flex items-center justify-center rounded border text-slate-400 hover:text-red-500 hover:bg-red-50" style={{ borderColor: "var(--border)" }} title={vi ? "Hủy" : "Cancel"}>
                       <Trash2 size={14} />
                     </button>}
                   </div>

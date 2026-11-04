@@ -74,9 +74,14 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["quotation_items"]["Insert"]>
       }
       purchase_orders: {
-        Row: { id: string; org_id: string; ref: string; supplier_id: string | null; supplier_name: string; warehouse_id: string | null; warehouse_name: string; status: string; total: number; notes: string | null; created_by: string | null; created_at: string; updated_at: string }
+        Row: { id: string; org_id: string; ref: string; supplier_id: string | null; supplier_name: string; warehouse_id: string | null; warehouse_name: string; status: string; total: number; quotation_id: string | null; notes: string | null; created_by: string | null; created_at: string; updated_at: string }
         Insert: Omit<Database["public"]["Tables"]["purchase_orders"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string }
         Update: Partial<Database["public"]["Tables"]["purchase_orders"]["Insert"]>
+      }
+      purchase_order_items: {
+        Row: { id: string; po_id: string; product_id: string | null; product_name: string; sku: string | null; qty: number; unit_cost: number; quotation_allocation_id: string | null }
+        Insert: Omit<Database["public"]["Tables"]["purchase_order_items"]["Row"], "id"> & { id?: string }
+        Update: Partial<Database["public"]["Tables"]["purchase_order_items"]["Insert"]>
       }
       sales_orders: {
         Row: { id: string; org_id: string; ref: string; customer_id: string | null; customer_name: string; warehouse_id: string | null; warehouse_name: string; status: string; subtotal: number; tax: number; total: number; notes: string | null; created_by: string | null; created_at: string; updated_at: string }
@@ -89,7 +94,7 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["inventory_balance"]["Insert"]>
       }
       goods_receipt_items: {
-        Row: { id: string; receipt_id: string; product_id: string | null; product_name: string; sku: string | null; qty: number; unit_cost: number; unit: string | null; supplier_id: string | null; supplier_name: string | null; batch_number: string | null; manufacture_date: string | null; expiry_date: string | null; created_at: string }
+        Row: { id: string; receipt_id: string; product_id: string | null; product_name: string; sku: string | null; qty: number; unit_cost: number; unit: string | null; purchase_order_item_id: string | null; supplier_id: string | null; supplier_name: string | null; batch_number: string | null; manufacture_date: string | null; expiry_date: string | null; created_at: string }
         Insert: Omit<Database["public"]["Tables"]["goods_receipt_items"]["Row"], "id" | "created_at"> & { id?: string }
         Update: Partial<Database["public"]["Tables"]["goods_receipt_items"]["Insert"]>
       }

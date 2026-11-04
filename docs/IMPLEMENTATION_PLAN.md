@@ -26,7 +26,7 @@ Current implementation status:
 - `inventory_ledger`, `goods_receipts`, `goods_receipt_items`, and `inventory_balance` are available as the inventory foundation.
 - Product quantity is ledger-derived instead of user-editable.
 - Creating or importing a product with a positive initial quantity creates an opening goods receipt and an `OPENING_BALANCE` ledger movement.
-- Accepted quotations are converted into exact SKU allocations. Existing stock is reserved; NEW_STOCK is received with its actual supplier cost and then reserved. Delivery performs the outbound ledger movement.
+- Accepted quotations are converted into exact SKU allocations. Existing stock is reserved; NEW_STOCK allocations create one linked purchase order per supplier and are reserved only as partial/full receipts arrive. Delivery is enabled only after all linked POs are fully received.
 - Dashboard, stock ledger, inventory, sales, purchase, finance, and aging reports use persisted live data; mock fixtures are restricted to demo mode.
 - Production hardening, an explicit legacy-opening-stock backfill RPC, ledger-to-balance cache synchronization, and reconciliation helpers are consolidated in `supabase/migrations/20260916000000_production_readiness.sql`.
 - Per-receipt cost layers, batch metadata, supplier-specific latest purchase costs, estimated sales cost, and server-computed delivery COGS are added by `supabase/migrations/20260917000000_inventory_lot_costing.sql`.

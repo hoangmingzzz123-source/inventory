@@ -120,12 +120,76 @@ test(
       },
     })
 
+    const linkedOrders = await api(
+      `purchase_orders?quotation_id=eq.${quotationId}&select=id,ref,status,quotation_id`,
+    )
+    assert.equal(linkedOrders.length, 1)
+    const purchaseOrder = linkedOrders[0]
+    assert.equal(purchaseOrder.status, "Pending Approval")
+    const prematureReceipt = await api(
+      `goods_receipts?po_ref=eq.${purchaseOrder.ref}&select=id`,
+    )
+    assert.equal(prematureReceipt.length, 0)
+    const waitingQuotation = (
+      await api(`quotations?id=eq.${quotationId}&select=id,status`)
+    )[0]
+    assert.equal(waitingQuotation.status, "Awaiting Procurement")
+
+    const earlyDelivery = await request("rpc/deliver_quotation", {
+      method: "POST",
+      body: { p_quotation_id: quotationId, p_ref: `EARLY-DN-${stamp}` },
+    })
+    assert.equal(
+      earlyDelivery.response.ok,
+      false,
+      "Delivery must be blocked before all quotation POs are received",
+    )
+
+    await api("rpc/save_purchase_order", {
+      method: "POST",
+      body: {
+        p_id: purchaseOrder.id,
+        p_ref: purchaseOrder.ref,
+        p_supplier_id: ids.supplier,
+        p_supplier_name: "Nhà cung cấp kiểm thử",
+        p_warehouse_id: ids.warehouse,
+        p_warehouse_name: "Workflow Test Warehouse",
+        p_status: "Approved",
+        p_total: null,
+        p_notes: null,
+        p_expected_date: null,
+        p_items: null,
+        p_created_by: null,
+      },
+    })
+    const receiptRef = `GR-${purchaseOrder.ref}-${stamp}`
+    await api("rpc/receive_goods_receipt", {
+      method: "POST",
+      body: {
+        p_ref: receiptRef,
+        p_po_ref: purchaseOrder.ref,
+        p_warehouse_id: ids.warehouse,
+        p_warehouse_name: "Workflow Test Warehouse",
+        p_supplier_name: "Nhà cung cấp kiểm thử",
+        p_items: [
+          {
+            product_id: ids.product,
+            sku: "TEST-SKU-001",
+            qty: 3,
+            unit_cost: 100000,
+            unit: "Piece",
+            batch_number: `BATCH-${stamp}`,
+          },
+        ],
+      },
+    })
+
     const savedReceipts = await api(
-      `goods_receipts?po_ref=eq.${quotationId}&select=id,ref,created_by`,
+      `goods_receipts?po_ref=eq.${purchaseOrder.ref}&select=id,ref,created_by`,
     )
     assert.equal(savedReceipts.length, 1)
     const receiptId = savedReceipts[0].id
-    const receiptRef = savedReceipts[0].ref
+    assert.equal(savedReceipts[0].ref, receiptRef)
 
     const savedQuotation = (
       await api(`quotations?id=eq.${quotationId}&select=id,status,created_by`)

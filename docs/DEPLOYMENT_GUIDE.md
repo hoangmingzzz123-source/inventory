@@ -26,9 +26,11 @@ creates one `LEGACY_BASELINE` cost layer for each positive existing product/ware
 historical data cannot safely reconstruct exact old FIFO consumption.
 
 The category-allocation migration changes new quotations from product lines to category promises.
-Accepted quotations allocate existing or newly received SKUs, create active inventory reservations,
-and move to `Awaiting Delivery`. Only delivery creates the outbound ledger movement and invoice;
-cancellation releases reservations without removing stock that was physically received.
+Accepted quotations allocate existing and newly procured SKUs. New-stock allocations create one
+purchase order per supplier; actual partial receipts create inventory movements and reservations.
+The quotation moves to `Awaiting Delivery` only after every linked purchase order is fully received
+and every allocation is reserved. Only delivery creates the outbound ledger movement and invoice;
+cancellation releases reservations and cancels open linked POs without removing received stock.
 
 The Demo/lookup migration adds authenticated, tenant-scoped dropdown read models, filters Demo data
 out of normal selection flows, and introduces tracked `demo_runs`. Demo scenarios reuse the real
@@ -129,8 +131,8 @@ Before production, test these flows with real staging accounts:
 - Draft/approval, partial PO receipt, and over-receipt rejection.
 - Receipt unit cost changes, batch-number enforcement, manufacture/expiry dates, FIFO allocation, and
   moving-average allocation after changing the Company Settings option.
-- Category quotation with mixed existing/new stock, exact allocation validation, reservation release,
-  and delivery-only inventory issue.
+- Category quotation with mixed existing/new stock, supplier-grouped POs, partial receipts, blocked
+  early delivery, exact allocation validation, reservation release, and delivery-only inventory issue.
 - Adjustment, warehouse transfer, delivery, purchase return, sales return, and every reversal.
 - Customer receipt, supplier payment, invoice/PO outstanding amount, and cash-book balance.
 - Concurrent stock-out attempts for the same product and warehouse.
