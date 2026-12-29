@@ -24,6 +24,7 @@ import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from "recharts"
 import AsyncPaginatedSelect, { type AsyncSelectOption } from "../components/AsyncPaginatedSelect"
+import { activeDocument, includesProduct } from "../lib/liveData"
 import OrganizationDataResetDialog from "../components/OrganizationDataResetDialog"
 
 const fmt = formatQuantity
@@ -1695,7 +1696,7 @@ function OutstandingDocuments({ type }: { type: "receivable" | "payable" }) {
       ? await fetchInvoices({ isDemo, orgId: profile?.org_id })
       : await fetchPurchaseOrders({ isDemo, orgId: profile?.org_id })
     const today = formatDateKeyUtc7()
-    setDataList((result.data ?? []).map((row: any) => {
+    setDataList((result.data ?? []).filter(activeDocument).map((row: any) => {
       const remaining = Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0)))
       const due = row.due_date ?? row.expected_date ?? String(row.created_at ?? "").slice(0, 10)
       return {
@@ -2486,7 +2487,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     return { ...report, kpis: [{ label: isFast ? (vi ? "SKU có xuất kho" : "SKUs with Sales") : (vi ? "SKU chưa xuất trong kỳ" : "No Sales in Period"), value: fmt(rows.length) }, { label: vi ? "Số lượng tồn" : "Stock on Hand", value: fmt(rows.reduce((sum, row) => sum + row.qty, 0)) }, { label: vi ? "Số lượng đã bán" : "Units Sold", value: fmt(rows.reduce((sum, row) => sum + row.sold, 0)) }], chartData: rows.slice(0, 12).map(row => ({ label: row.name, value: isFast ? row.sold : row.value / 1000000, color: isFast ? "#10b981" : "#f59e0b" })), tableHeads: vi ? ["SKU", "Sản phẩm", "Đã bán trong kỳ", "Tồn kho", "Mức tối thiểu", "Giá trị tồn"] : ["SKU", "Product", "Sold in Period", "Stock", "Minimum", "Stock Value"], tableRows: rows.map(row => [row.sku, row.name, row.sold, row.qty, row.min, money(row.value)]) }
   }
   if (live && (key === "Doanh thu tổng hợp" || key === "Revenue Summary")) {
-    const rows = live.invoices.filter(row => !["cancelled", "void"].includes(String(row.status).toLowerCase()))
+    const rows = live.invoices.filter(row => activeDocument(row))
     const total = rows.reduce((sum, row) => sum + Number(row.total ?? row.amount ?? 0), 0)
     const daily = rows.reduce<Record<string, number>>((groups, row) => { const label = row.created_at ? formatDateKeyUtc7(row.created_at) : "-"; groups[label] = (groups[label] ?? 0) + Number(row.total ?? row.amount ?? 0); return groups }, {})
     return { ...report, kpis: [{ label: vi ? "Tổng doanh thu" : "Total Revenue", value: `${money(total)} ₫` }, { label: vi ? "Số hóa đơn" : "Invoices", value: fmt(rows.length) }, { label: vi ? "Giá trị trung bình" : "Average", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Phiếu giao" : "Deliveries", value: fmt(live.deliveries.length) }], chartData: Object.entries(daily).slice(-14).map(([label, value]) => ({ label, value: value / 1000000, color: "#2563eb" })), tableHeads: vi ? ["Hóa đơn", "Khách hàng", "Phiếu giao", "Doanh thu", "Trạng thái"] : ["Invoice", "Customer", "Delivery", "Revenue", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.customer_name ?? "", row.delivery_ref ?? "", money(row.total ?? row.amount), row.status ?? ""]) }
@@ -2499,7 +2500,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     return { ...report, kpis: [{ label: vi ? "Doanh thu" : "Revenue", value: `${money(revenue)} ₫` }, { label: vi ? "Giá vốn" : "COGS", value: `${money(cost)} ₫` }, { label: vi ? "Lãi gộp" : "Gross Profit", value: `${money(profit)} ₫` }, { label: vi ? "Biên lợi nhuận" : "Margin", value: `${revenue ? (profit / revenue * 100).toFixed(1) : "0.0"}%` }], chartData: [{ label: vi ? "Doanh thu" : "Revenue", value: revenue / 1000000, value2: profit / 1000000, color: "#2563eb" }], tableHeads: vi ? ["Sản phẩm", "Doanh thu", "Giá vốn", "Lãi gộp"] : ["Product", "Revenue", "COGS", "Gross Profit"], tableRows: lines.slice(0, 200).map(item => [item.product_name ?? "", money(Number(item.qty ?? 0) * Number(item.unit_price ?? 0)), money(Number(item.qty ?? 0) * Number(item.unit_cost ?? 0)), money(Number(item.qty ?? 0) * (Number(item.unit_price ?? 0) - Number(item.unit_cost ?? 0)))]) }
   }
   if (live && (key === "Xếp hạng khách hàng" || key === "Customer Ranking")) {
-    const grouped = live.invoices.filter(row => !["cancelled", "void"].includes(String(row.status).toLowerCase())).reduce<Record<string, { name: string; orders: number; revenue: number; debt: number }>>((result, row) => {
+    const grouped = live.invoices.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; revenue: number; debt: number }>>((result, row) => {
       const id = String(row.customer_id ?? row.customer_name ?? "Unknown")
       result[id] ??= { name: row.customer_name ?? "Unknown", orders: 0, revenue: 0, debt: 0 }
       result[id].orders += 1
@@ -2524,7 +2525,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     return { ...report, kpis: [{ label: vi ? "SKU đã bán" : "SKUs Sold", value: fmt(rows.length) }, { label: vi ? "Số lượng bán" : "Units Sold", value: fmt(rows.reduce((sum, row) => sum + row.qty, 0)) }, { label: vi ? "Sản phẩm bán chạy nhất" : "Best Seller", value: rows[0]?.name ?? "—" }, { label: vi ? "Doanh thu" : "Revenue", value: `${money(rows.reduce((sum, row) => sum + row.revenue, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b"][index % 5] })), tableHeads: vi ? ["#", "SKU", "Sản phẩm", "SL bán", "Doanh thu", "Biên LN"] : ["#", "SKU", "Product", "Qty", "Revenue", "Margin"], tableRows: rows.map((row, index) => [index + 1, row.sku, row.name, row.qty, money(row.revenue), `${row.revenue ? ((row.revenue - row.cost) / row.revenue * 100).toFixed(1) : "0.0"}%`]) }
   }
   if (live && (key === "Doanh thu theo nhân viên" || key === "Sales by Employee")) {
-    const grouped = live.salesOrders.filter(row => !["cancelled", "rejected"].includes(String(row.status).toLowerCase())).reduce<Record<string, { name: string; orders: number; revenue: number }>>((result, row) => {
+    const grouped = live.salesOrders.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; revenue: number }>>((result, row) => {
       const name = String(row.created_by ?? row.createdBy ?? (vi ? "Không xác định" : "Unknown"))
       result[name] ??= { name, orders: 0, revenue: 0 }
       result[name].orders += 1
@@ -2536,12 +2537,12 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     return { ...report, kpis: [{ label: vi ? "Nhân viên bán hàng" : "Sales Staff", value: fmt(rows.length) }, { label: vi ? "Giá trị đơn bán" : "Sales Order Value", value: `${money(total)} ₫` }, { label: vi ? "TB mỗi nhân viên" : "Average per Staff", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Nhân viên dẫn đầu" : "Top Performer", value: rows[0]?.name ?? "—" }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#10b981", "#2563eb", "#8b5cf6", "#06b6d4"][index % 4] })), tableHeads: vi ? ["Nhân viên", "Số đơn", "Giá trị đơn", "% Tổng"] : ["Employee", "Orders", "Order Value", "% Total"], tableRows: rows.map(row => [row.name, row.orders, money(row.revenue), `${total ? (row.revenue / total * 100).toFixed(1) : "0.0"}%`]) }
   }
   if (live && (key === "Tổng hợp mua hàng" || key === "Purchase Summary")) {
-    const rows = live.purchases.filter(row => !["cancelled", "rejected"].includes(String(row.status).toLowerCase()))
+    const rows = live.purchases.filter(row => activeDocument(row))
     const total = rows.reduce((sum, row) => sum + Number(row.total ?? 0), 0)
     return { ...report, kpis: [{ label: vi ? "Tổng mua hàng" : "Purchase Value", value: `${money(total)} ₫` }, { label: vi ? "Số đơn mua" : "Purchase Orders", value: fmt(rows.length) }, { label: vi ? "Phiếu nhập" : "Receipts", value: fmt(live.receipts.length) }], chartData: rows.slice(0, 14).map(row => ({ label: row.ref ?? "-", value: Number(row.total ?? 0) / 1000000, color: "#7c3aed" })), tableHeads: vi ? ["Đơn mua", "Nhà cung cấp", "Kho", "Giá trị", "Trạng thái"] : ["PO", "Supplier", "Warehouse", "Value", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.supplier_name ?? row.supplier ?? "", row.warehouse_name ?? row.warehouse ?? "", money(row.total), row.status ?? ""]) }
   }
   if (live && (key === "Xếp hạng nhà cung cấp" || key === "Supplier Ranking")) {
-    const grouped = live.purchases.filter(row => !["cancelled", "rejected"].includes(String(row.status).toLowerCase())).reduce<Record<string, { name: string; orders: number; value: number; paid: number }>>((result, row) => {
+    const grouped = live.purchases.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; value: number; paid: number }>>((result, row) => {
       const id = String(row.supplier_id ?? row.supplier_name ?? "Unknown")
       result[id] ??= { name: row.supplier_name ?? row.supplier ?? "Unknown", orders: 0, value: 0, paid: 0 }
       result[id].orders += 1
@@ -2553,7 +2554,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     return { ...report, kpis: [{ label: vi ? "Nhà cung cấp" : "Suppliers", value: fmt(rows.length) }, { label: vi ? "Tổng giá trị mua" : "Purchase Value", value: `${money(rows.reduce((sum, row) => sum + row.value, 0))} ₫` }, { label: vi ? "Đã thanh toán" : "Paid", value: `${money(rows.reduce((sum, row) => sum + row.paid, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.value / 1000000, color: ["#8b5cf6", "#2563eb", "#06b6d4", "#f59e0b", "#10b981"][index % 5] })), tableHeads: vi ? ["#", "Nhà cung cấp", "Số PO", "Giá trị", "Đã thanh toán"] : ["#", "Supplier", "POs", "Value", "Paid"], tableRows: rows.map((row, index) => [index + 1, row.name, row.orders, money(row.value), money(row.paid)]) }
   }
   if (live && (key === "Xu hướng mua hàng" || key === "Purchase Trend")) {
-    const grouped = live.purchases.filter(row => !["cancelled", "rejected"].includes(String(row.status).toLowerCase())).reduce<Record<string, { count: number; value: number; suppliers: Record<string, number> }>>((result, row) => {
+    const grouped = live.purchases.filter(row => activeDocument(row)).reduce<Record<string, { count: number; value: number; suppliers: Record<string, number> }>>((result, row) => {
       const monthKey = formatDateKeyUtc7(row.date ?? row.created_at).slice(0, 7) || "Unknown"
       result[monthKey] ??= { count: 0, value: 0, suppliers: {} }
       result[monthKey].count += 1
@@ -2593,13 +2594,13 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     return { ...report, kpis: [{ label: vi ? "Tổng chi" : "Total Expenses", value: `${money(total)} ₫` }, { label: vi ? "Số khoản chi" : "Payments", value: fmt(payments.length) }, { label: vi ? "Khoản chi trung bình" : "Average Payment", value: `${money(payments.length ? total / payments.length : 0)} ₫` }], chartData: rows.map(([label, value], index) => ({ label, value: value.amount / 1000000, color: ["#ef4444", "#f59e0b", "#8b5cf6", "#2563eb"][index % 4] })), tableHeads: vi ? ["Nhóm chi", "Số giao dịch", "Số tiền"] : ["Expense Group", "Transactions", "Amount"], tableRows: rows.map(([label, value]) => [label, value.count, money(value.amount)]) }
   }
   if (live && (key === "Tuổi nợ phải thu" || key === "Receivable Aging")) {
-    const rows = live.invoices.filter(row => Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))) > 0 && !["cancelled", "void"].includes(String(row.status).toLowerCase()))
+    const rows = live.invoices.filter(row => Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))) > 0 && activeDocument(row))
     const buckets = buildAgingBuckets(rows, ["outstanding_amount", "remaining", "outstanding", "total", "amount"])
     const total = Object.values(buckets).reduce((sum, value) => sum + value, 0)
     return { ...report, kpis: [{ label: vi ? "Tổng phải thu" : "Total Receivable", value: `${money(total)} ₫` }, { label: vi ? "Hóa đơn mở" : "Open Invoices", value: fmt(rows.length) }], chartData: Object.entries(buckets).map(([label, value]) => ({ label, value: value / 1000000, color: "#f59e0b" })), tableHeads: vi ? ["Hóa đơn", "Khách hàng", "Đến hạn", "Còn phải thu", "Trạng thái"] : ["Invoice", "Customer", "Due", "Outstanding", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.customer_name ?? "", row.due_date ?? row.due ?? row.created_at ?? "", money(row.outstanding_amount ?? row.remaining ?? row.outstanding ?? row.total ?? row.amount), row.status ?? ""]) }
   }
   if (live && (key === "Tuổi nợ phải trả" || key === "Payable Aging")) {
-    const rows = live.purchases.filter(row => Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))) > 0 && !["cancelled", "rejected"].includes(String(row.status).toLowerCase()))
+    const rows = live.purchases.filter(row => Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))) > 0 && activeDocument(row))
     const buckets = buildAgingBuckets(rows, ["outstanding_amount", "remaining", "outstanding", "total"])
     const total = Object.values(buckets).reduce((sum, value) => sum + value, 0)
     return { ...report, kpis: [{ label: vi ? "Tổng phải trả" : "Total Payable", value: `${money(total)} ₫` }, { label: vi ? "Đơn mua mở" : "Open POs", value: fmt(rows.length) }], chartData: Object.entries(buckets).map(([label, value]) => ({ label, value: value / 1000000, color: "#ef4444" })), tableHeads: vi ? ["Đơn mua", "Nhà cung cấp", "Đến hạn", "Còn phải trả", "Trạng thái"] : ["PO", "Supplier", "Due", "Outstanding", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.supplier_name ?? row.supplier ?? "", row.due_date ?? row.due ?? row.created_at ?? "", money(row.outstanding_amount ?? row.remaining ?? row.outstanding ?? row.total), row.payment_status ?? row.status ?? ""]) }
@@ -2777,7 +2778,7 @@ export function Reports() {
       const filteredLedger = filterReportRows(ledgerRows, { ...filters, status: "" })
       const filteredBalanceSource = (balance.data ?? []).filter((row: any) => warehouseMatches(row) && productMatches(row))
       const documentFilters = { ...filters, productId: "" }
-      const containsSelectedProduct = (row: any) => !filters.productId || (row.items ?? row.items_detail ?? []).some((item: any) => String(item.product_id ?? "") === filters.productId)
+      const containsSelectedProduct = (row: any) => includesProduct(row, filters.productId)
       const filteredPurchases = filterReportRows(purchases.data ?? [], documentFilters).filter(containsSelectedProduct)
       const filteredReceipts = filterReportRows(receipts.data ?? [], documentFilters).filter(containsSelectedProduct)
       const filteredSalesOrders = filterReportRows(salesOrders.data ?? [], documentFilters).filter(containsSelectedProduct)
@@ -3101,7 +3102,7 @@ export function Settings() {
             </button>
           </div>
         </section>
-        {!isDemo && profile?.role?.toLowerCase() === "admin" && profile.org_id && (
+        {import.meta.env.VITE_ENABLE_ORG_RESET === "true" && !isDemo && profile?.role?.toLowerCase() === "admin" && profile.org_id && (
           <section className="mt-4 rounded-2xl border border-red-200 bg-white p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="max-w-xl">
@@ -3111,8 +3112,8 @@ export function Settings() {
                 </h2>
                 <p className="mt-1 text-xs leading-5 text-slate-500">
                   {vi
-                    ? "Xóa dữ liệu tổ chức sau 3 bước xác nhận, bao gồm mã cố định. Hồ sơ người dùng được giữ lại; vai trò và quyền cần thiết lập lại."
-                    : "Clear organization data after three confirmation steps, including a fixed confirmation code. User profiles remain; roles and permissions must be configured again."}
+                    ? "Xóa dữ liệu tổ chức sau 3 bước xác nhận, bao gồm mã từ ứng dụng xác thực. Tài khoản, vai trò và quyền được giữ lại."
+                    : "Clear organization data after three confirmation steps, including an authenticator code. Profiles, roles and permissions are retained."}
                 </p>
               </div>
               <button

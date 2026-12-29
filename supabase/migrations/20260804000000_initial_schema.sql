@@ -379,9 +379,10 @@ create policy "org_members_read" on organizations
   using (id = get_org_id());
 
 -- Full CRUD policies (using same helper) — insert/update/delete
-do $$ begin
-  for tbl in select unnest(array['roles','role_permissions','products','categories','brands','units','warehouses',
-    'customers','suppliers','quotations','quotation_items','purchase_orders','goods_receipts','sales_orders',
+-- The two detail tables already have parent-scoped policies above.
+do $$ declare tbl text; begin
+  for tbl in select unnest(array['roles','products','categories','brands','units','warehouses',
+    'customers','suppliers','quotations','purchase_orders','goods_receipts','sales_orders',
     'inventory_balance','invoices','cash_book']) as t loop
     execute format(
       'create policy "org_insert_%1$s" on %1$s for insert with check (org_id = get_org_id())',

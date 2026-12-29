@@ -1532,7 +1532,9 @@ export default function Quotations() {
       await refreshQuotations()
       showAppToast(vi ? "Đã giải phóng tồn giữ chỗ." : "Reservations released.", "success")
     } catch (error: any) {
-      showAppToast(error?.message ?? (vi ? "Không thể hủy phân bổ" : "Could not cancel allocation"))
+      showAppToast(error?.message === "PO_SETTLEMENT_REQUIRED"
+        ? (vi ? "Đơn mua đang mở đã nhập hàng hoặc thanh toán. Hãy đối soát trước khi hủy." : "Reconcile receipts and payments on open purchase orders before cancelling.")
+        : error?.message ?? (vi ? "Không thể hủy phân bổ" : "Could not cancel allocation"))
     } finally {
       setOperationBusy(false)
     }
@@ -1549,8 +1551,11 @@ export default function Quotations() {
   const handleSave = (form: any) => {
     const normalizedForm = { ...form, customer_name: form.customer_name || "" }
     if (editingItem) {
-      upsertQuotation({ id: editingItem.id, ...normalizedForm } as any, { isDemo, orgId: profile?.org_id }).then(res => {
-        if (res && res.error) showAppToast(res.error.message ?? String(res.error))
+      upsertQuotation({ id: editingItem.id, version: editingItem.version, ...normalizedForm } as any, { isDemo, orgId: profile?.org_id }).then(res => {
+        if (res?.error?.message === "QUOTATION_VERSION_CONFLICT") {
+          showAppToast(vi ? "Báo giá đã thay đổi. Hãy sao chép phần chỉnh sửa trước khi mở lại." : "Quotation changed. Copy your edits before reopening.")
+          void refreshQuotations()
+        } else if (res?.error) showAppToast(res.error.message ?? String(res.error))
         else {
           setEditingItem(null)
           fetchQuotations({ isDemo, orgId: profile?.org_id }).then(r => { if (r.data) setData(r.data) })

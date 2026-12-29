@@ -4,8 +4,11 @@
 -- Then point a dedicated authenticated admin test profile at the fixture org:
 -- update profiles set org_id = '11111111-1111-4111-8111-111111111111', role = 'admin'
 -- where email = 'your-staging-test-user@example.com';
--- Export that user's access token as SUPABASE_TEST_ACCESS_TOKEN before npm test.
+-- Export that user's access token as SUPABASE_TEST_ACCESS_TOKEN before pnpm test.
 
+begin;
+-- Test database only. Serialize fixture rebuilds and roll back the whole seed on failure.
+select pg_advisory_xact_lock(hashtextextended('inventory-workflow-seed', 0));
 insert into organizations (id, name)
 values ('11111111-1111-4111-8111-111111111111', 'Workflow Test Company')
 on conflict (id) do update set name = excluded.name;
@@ -53,6 +56,11 @@ on conflict (id) do update set name = excluded.name, category_id = excluded.cate
   category = excluded.category, cost = excluded.cost, price = excluded.price, qty = 0;
 
 -- Clean only fixture documents so the workflow test can be repeated.
+create temporary table fixture_pos on commit drop as
+select po.id from purchase_orders po join quotations q on q.id = po.quotation_id
+where q.org_id = '11111111-1111-4111-8111-111111111111' and po.org_id = q.org_id
+  and q.customer_id = '66666666-6666-4666-8666-666666666666';
+
 delete from inventory_cost_allocations
 where org_id = '11111111-1111-4111-8111-111111111111'
   and (
@@ -88,6 +96,12 @@ where org_id = '11111111-1111-4111-8111-111111111111'
           and customer_id = '66666666-6666-4666-8666-666666666666'
       )
   );
+delete from inventory_ledger l using delivery_notes dn, quotations q
+where l.org_id = '11111111-1111-4111-8111-111111111111'
+  and dn.org_id = l.org_id and q.org_id = l.org_id and dn.quotation_id = q.id
+  and q.customer_id = '66666666-6666-4666-8666-666666666666'
+  and l.ref = 'REV-' || dn.ref and l.movement_type = 'RETURN_IN';
+
 delete from delivery_notes
 where org_id = '11111111-1111-4111-8111-111111111111'
   and quotation_id in (
@@ -102,16 +116,11 @@ where org_id = '11111111-1111-4111-8111-111111111111'
     where org_id = '11111111-1111-4111-8111-111111111111'
       and customer_id = '66666666-6666-4666-8666-666666666666'
   );
-delete from quotation_allocations
-where org_id = '11111111-1111-4111-8111-111111111111'
-  and quotation_id in (
-    select id from quotations
-    where org_id = '11111111-1111-4111-8111-111111111111'
-      and customer_id = '66666666-6666-4666-8666-666666666666'
-  );
 delete from inventory_ledger
 where org_id = '11111111-1111-4111-8111-111111111111'
-  and (ref like 'TEST-%' or quotation_id in (
+  and (ref in (select gr.ref from goods_receipts gr join fixture_pos fp on fp.id = gr.po_id
+        where gr.org_id = '11111111-1111-4111-8111-111111111111')
+    or ref like 'TEST-%' or quotation_id in (
     select id from quotations
     where org_id = '11111111-1111-4111-8111-111111111111'
       and customer_id = '66666666-6666-4666-8666-666666666666'
@@ -119,9 +128,23 @@ where org_id = '11111111-1111-4111-8111-111111111111'
 delete from inventory_balance where org_id = '11111111-1111-4111-8111-111111111111' and product_id = '88888888-8888-4888-8888-888888888888';
 delete from goods_receipts
 where org_id = '11111111-1111-4111-8111-111111111111'
-  and (ref like 'TEST-%' or po_ref in (
+  and (po_id in (select id from fixture_pos) or ref like 'TEST-%' or po_ref in (
     select id::text from quotations
     where org_id = '11111111-1111-4111-8111-111111111111'
       and customer_id = '66666666-6666-4666-8666-666666666666'
   ));
+-- The test role owns this isolated database. The DDL lock lasts to commit.
+alter table purchase_order_items disable trigger guard_quotation_purchase_order_item;
+delete from purchase_order_items where po_id in (select id from fixture_pos);
+alter table purchase_order_items enable trigger guard_quotation_purchase_order_item;
+delete from purchase_orders where id in (select id from fixture_pos);
+delete from quotation_allocations
+where org_id = '11111111-1111-4111-8111-111111111111'
+  and quotation_id in (
+    select id from quotations
+    where org_id = '11111111-1111-4111-8111-111111111111'
+      and customer_id = '66666666-6666-4666-8666-666666666666'
+  );
 delete from quotations where org_id = '11111111-1111-4111-8111-111111111111' and customer_id = '66666666-6666-4666-8666-666666666666';
+
+commit;

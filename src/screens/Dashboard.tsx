@@ -22,6 +22,7 @@ const quotationStatusLabels: Record<string, { vi: string; en: string }> = {
   accepted: { vi: "Đã chấp thuận", en: "Accepted" },
   rejected: { vi: "Đã từ chối", en: "Rejected" },
   converted: { vi: "Đã chuyển đổi", en: "Converted" },
+  "awaiting procurement": { vi: "Chờ nhập hàng", en: "Awaiting procurement" },
   "awaiting delivery": { vi: "Chờ giao hàng", en: "Awaiting delivery" },
   delivered: { vi: "Đã giao hàng", en: "Delivered" },
   cancelled: { vi: "Đã hủy", en: "Cancelled" },
@@ -63,7 +64,7 @@ export default function Dashboard() {
       fetchQuotations({ isDemo, orgId: profile?.org_id }),
       fetchDashboardData({ isDemo, orgId: profile?.org_id }),
     ]).then(([quotationResult, dashboardResult]) => {
-      setQuotationsData(quotationResult.data ?? [])
+      setQuotationsData((quotationResult.data ?? []).filter((row: any) => row.source !== "dataDemo"))
       setLiveDashboard(dashboardResult.data)
       const sourceError = quotationResult.error ?? dashboardResult.error
       if (sourceError) setError(sourceError.message ?? String(sourceError))

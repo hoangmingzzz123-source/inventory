@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-pnpm run dev
+VITE_HOST=0.0.0.0 pnpm run dev

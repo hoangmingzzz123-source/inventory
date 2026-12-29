@@ -2,6 +2,7 @@
  * Data service — returns mock data in demo mode, Supabase data in live mode.
  * Each function accepts { isDemo, orgId } and returns typed results.
  */
+import { activeDocument, allPages } from "./liveData"
 import { supabase } from "./supabase"
 import * as mock from "../data/mockData"
 import {
@@ -198,7 +199,7 @@ export type QuotationAllocationContext = {
 
 export async function fetchCompanySettings({ isDemo, orgId }: Ctx) {
   if (isDemo || !orgId) return { data: defaultCompanySettings, error: null }
-  const { data, error } = await safeSelect("company_settings", "*", query => query.eq("org_id", orgId).maybeSingle())
+  const { data, error } = await singleSelect("company_settings", "*", query => query.eq("org_id", orgId).maybeSingle())
   const row = (Array.isArray(data) ? data[0] : data) as any
   return {
     data: row
@@ -244,7 +245,7 @@ export async function upsertCompanySettings(settings: CompanySettings, { isDemo,
 
 export async function fetchQuotationSettings({ isDemo, orgId }: Ctx) {
   if (isDemo || !orgId) return { data: defaultQuotationSettings, error: null }
-  const { data, error } = await safeSelect("quotation_settings", "*", query =>
+  const { data, error } = await singleSelect("quotation_settings", "*", query =>
     query.eq("org_id", orgId).maybeSingle(),
   )
   const row = (Array.isArray(data) ? data[0] : data) as any
@@ -268,7 +269,7 @@ export async function fetchQuotationCustomerSnapshot(customerId: string, { isDem
     return { data: row ?? null, error: row ? null : new Error("Customer was not found") }
   }
   if (!orgId) return { data: null, error: new Error("Authenticated organization is required") }
-  const { data, error } = await safeSelect("customers", "id, name, representative, address, phone, email, tax_code", query =>
+  const { data, error } = await singleSelect("customers", "id, name, representative, address, phone, email, tax_code", query =>
     query.eq("org_id", orgId).eq("id", customerId).maybeSingle(),
   )
   return { data: (Array.isArray(data) ? data[0] : data) as Record<string, any> | null, error }
@@ -342,7 +343,49 @@ function demoDelete(collection: any[], id: string) {
   if (index >= 0) collection.splice(index, 1)
 }
 
+// These operational tables have immutable source tags. Keep demo audit history visible.
+const liveTables = new Set([
+  "products", "categories", "brands", "units", "warehouses", "customers", "suppliers",
+  "purchase_orders", "goods_receipts", "sales_orders", "delivery_notes", "invoices",
+  "inventory_ledger", "inventory_cost_layers", "inventory_reservations",
+  "inventory_adjustments", "inventory_transfers", "purchase_returns", "sales_returns",
+  "cash_book", "finance_transactions",
+])
+
 async function safeSelect(table: string, columns = "*", configure?: (query: any) => any) {
+  try {
+    const data = await allPages<Record<string, any>>((from, to) => {
+      let query: any = supabase.from(table).select(columns, { count: "exact" })
+      if (liveTables.has(table)) query = query.neq("source", "dataDemo")
+      if (configure) query = configure(query)
+      // Append a unique tie-breaker after any requested business ordering.
+      query = table === "live_stock_by_warehouse"
+        ? query.order("product_id").order("warehouse_id")
+        : query.order("id")
+      return query.range(from, to)
+    })
+    return { data, error: null }
+  } catch (error: any) {
+    return { data: [], error }
+  }
+}
+
+// Bound PostgREST URL length, including long supplier-specific PO references.
+async function selectRelated(table: string, columns: string, key: string, ids: string[], configure?: (query: any) => any) {
+  const unique = Array.from(new Set(ids))
+  const data: Record<string, any>[] = []
+  for (let offset = 0; offset < unique.length; offset += 50) {
+    const result = await safeSelect(table, columns, query => {
+      const batch = query.in(key, unique.slice(offset, offset + 50))
+      return configure ? configure(batch) : batch
+    })
+    if (result.error) return { data: [], error: result.error }
+    data.push(...result.data)
+  }
+  return { data, error: null }
+}
+
+async function singleSelect(table: string, columns = "*", configure?: (query: any) => any) {
   try {
     let query = supabase.from(table).select(columns)
     if (configure) query = configure(query) ?? query
@@ -533,7 +576,7 @@ export async function fetchDemoScenarios({ isDemo, orgId }: Ctx) {
 
 export async function fetchDemoRuns({ isDemo, orgId }: Ctx) {
   if (isDemo || !orgId) return { data: [] as DemoRun[], error: new Error("Authentication is required") }
-  const { data, error } = await safeSelect("demo_runs", "*", query =>
+  const { data, error } = await singleSelect("demo_runs", "*", query =>
     query.eq("org_id", orgId).order("started_at", { ascending: false }).limit(30),
   )
   return { data: (data ?? []) as DemoRun[], error }
@@ -604,41 +647,21 @@ export async function fetchProducts({ isDemo, orgId }: Ctx) {
   }
   const { data, error } = await safeSelect("products", "*", query => orgId ? query.eq("org_id", orgId) : query)
   const products = data as any[] ?? []
-  const [ledgerResult, costLayerResult, reservationResult] = orgId
-    ? await Promise.all([
-        safeSelect("inventory_ledger", "product_id, qty_in, qty_out", query => query.eq("org_id", orgId)),
-        safeSelect("inventory_cost_layers", "product_id, remaining_qty, unit_cost", query => query.eq("org_id", orgId).gt("remaining_qty", 0)),
-        safeSelect("inventory_reservations", "product_id, qty", query => query.eq("org_id", orgId).eq("status", "ACTIVE")),
-      ])
-    : [{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }]
-  const ledgerQty = (ledgerResult.data as any[] ?? []).reduce<Record<string, number>>((totals, row) => {
-    if (row.product_id) totals[row.product_id] = (totals[row.product_id] ?? 0) + toNumber(row.qty_in) - toNumber(row.qty_out)
-    return totals
-  }, {})
-  const costByProduct = (costLayerResult.data as any[] ?? []).reduce<Record<string, { qty: number; value: number }>>((totals, row) => {
-    if (!row.product_id) return totals
-    const current = totals[row.product_id] ?? { qty: 0, value: 0 }
-    const qty = toNumber(row.remaining_qty)
-    current.qty += qty
-    current.value += qty * toNumber(row.unit_cost)
-    totals[row.product_id] = current
-    return totals
-  }, {})
-  const reservedByProduct = (reservationResult.data as any[] ?? []).reduce<Record<string, number>>((totals, row) => {
-    if (row.product_id) totals[row.product_id] = (totals[row.product_id] ?? 0) + toNumber(row.qty)
-    return totals
-  }, {})
-  return { data: products.map(product => ({
-    ...product,
-    qty: ledgerQty[product.id] ?? 0,
-    reserved: reservedByProduct[product.id] ?? 0,
-    available: (ledgerQty[product.id] ?? 0) - (reservedByProduct[product.id] ?? 0),
-    average_cost: costByProduct[product.id]?.qty
-      ? costByProduct[product.id].value / costByProduct[product.id].qty
-      : toNumber(product.cost),
-    updated: product.updated_at,
-    updatedBy: product.updated_by,
-  })), error: error ?? ledgerResult.error ?? costLayerResult.error ?? reservationResult.error }
+  const stock = await fetchInventoryBalance({ isDemo, orgId })
+  const totals = new Map<string, { qty: number; reserved: number; value: number }>()
+  for (const row of stock.data as any[]) {
+    const entry = totals.get(row.product_id) ?? { qty: 0, reserved: 0, value: 0 }
+    entry.qty += toNumber(row.qty)
+    entry.reserved += toNumber(row.reserved)
+    entry.value += toNumber(row.value)
+    totals.set(row.product_id, entry)
+  }
+  return { data: products.map(product => {
+    const { qty, reserved, value } = totals.get(product.id) ?? { qty: 0, reserved: 0, value: 0 }
+    return { ...product, qty, reserved, available: qty - reserved,
+      average_cost: qty > 0 ? value / qty : toNumber(product.cost),
+      updated: product.updated_at, updatedBy: product.updated_by }
+  }), error: error ?? stock.error }
 }
 
 export async function upsertProduct(payload: Record<string, unknown>, { isDemo, orgId }: Ctx) {
@@ -700,9 +723,10 @@ export async function fetchCustomers({ isDemo, orgId }: Ctx) {
   if (isDemo) return { data: mock.customers, error: null }
   const { data, error } = await safeSelect("customers", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const invoiceResult = orgId
-    ? await safeSelect("invoices", "customer_id, customer_name, outstanding_amount", query => query.eq("org_id", orgId))
+    ? await safeSelect("invoices", "customer_id, customer_name, outstanding_amount, status", query => query.eq("org_id", orgId))
     : { data: [], error: null }
   const debtByCustomer = (invoiceResult.data as any[] ?? []).reduce<Record<string, number>>((totals, invoice) => {
+    if (!activeDocument(invoice)) return totals
     const key = String(invoice.customer_id ?? invoice.customer_name ?? "").toLowerCase()
     if (key) totals[key] = (totals[key] ?? 0) + toNumber(invoice.outstanding_amount)
     return totals
@@ -755,9 +779,10 @@ export async function fetchSuppliers({ isDemo, orgId }: Ctx) {
   if (isDemo) return { data: mock.suppliers, error: null }
   const { data, error } = await safeSelect("suppliers", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const purchaseResult = orgId
-    ? await safeSelect("purchase_orders", "supplier_id, supplier_name, outstanding_amount", query => query.eq("org_id", orgId))
+    ? await safeSelect("purchase_orders", "supplier_id, supplier_name, outstanding_amount, status", query => query.eq("org_id", orgId))
     : { data: [], error: null }
   const debtBySupplier = (purchaseResult.data as any[] ?? []).reduce<Record<string, number>>((totals, order) => {
+    if (!activeDocument(order)) return totals
     const key = String(order.supplier_id ?? order.supplier_name ?? "").toLowerCase()
     if (key) totals[key] = (totals[key] ?? 0) + toNumber(order.outstanding_amount)
     return totals
@@ -858,12 +883,12 @@ export async function fetchPurchaseOrders({ isDemo, orgId }: Ctx) {
   const { data, error } = await safeSelect("purchase_orders", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const rows = data as any[] ?? []
   const ids = rows.map(row => row.id).filter(Boolean)
-  const itemResult = ids.length ? await safeSelect("purchase_order_items", "*", query => query.in("po_id", ids)) : { data: [], error: null }
+  const itemResult = ids.length ? await selectRelated("purchase_order_items", "*", "po_id", ids) : { data: [], error: null }
   const itemsByPo = (itemResult.data as any[] ?? []).reduce((groups, item) => { ;(groups[item.po_id] ??= []).push(item); return groups }, {} as Record<string, any[]>)
   const refs = rows.map(row => row.ref).filter(Boolean)
-  const receiptResult = refs.length ? await safeSelect("goods_receipts", "id, po_ref, ref", query => query.in("po_ref", refs).eq("org_id", orgId)) : { data: [], error: null }
+  const receiptResult = refs.length ? await selectRelated("goods_receipts", "id, po_ref, ref", "po_ref", refs, query => query.eq("org_id", orgId)) : { data: [], error: null }
   const receiptIds = (receiptResult.data as any[] ?? []).map(row => row.id).filter(Boolean)
-  const receiptItemResult = receiptIds.length ? await safeSelect("goods_receipt_items", "receipt_id, product_id, sku, qty", query => query.in("receipt_id", receiptIds)) : { data: [], error: null }
+  const receiptItemResult = receiptIds.length ? await selectRelated("goods_receipt_items", "receipt_id, product_id, sku, qty", "receipt_id", receiptIds) : { data: [], error: null }
   const receiptByPo = (receiptResult.data as any[] ?? []).reduce((groups, receipt) => { ;(groups[receipt.po_ref] ??= []).push(receipt); return groups }, {} as Record<string, any[]>)
   const receiptItemsByReceipt = (receiptItemResult.data as any[] ?? []).reduce((groups, item) => { ;(groups[item.receipt_id] ??= []).push(item); return groups }, {} as Record<string, any[]>)
   return { data: rows.map((row: any) => {
@@ -952,10 +977,10 @@ export async function fetchSalesOrders({ isDemo, orgId }: Ctx) {
   const { data, error } = await safeSelect("sales_orders", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const orders = data as any[] ?? []
   const ids = orders.map(row => row.id).filter(Boolean)
-  const itemResult = ids.length ? await safeSelect("sales_order_items", "*", query => query.in("sales_order_id", ids)) : { data: [], error: null }
-  const deliveryResult = ids.length ? await safeSelect("delivery_notes", "id, sales_order_id, status", query => query.in("sales_order_id", ids).neq("status", "Reversed")) : { data: [], error: null }
+  const itemResult = ids.length ? await selectRelated("sales_order_items", "*", "sales_order_id", ids) : { data: [], error: null }
+  const deliveryResult = ids.length ? await selectRelated("delivery_notes", "id, sales_order_id, status", "sales_order_id", ids, query => query.neq("status", "Reversed")) : { data: [], error: null }
   const deliveryIds = (deliveryResult.data as any[] ?? []).map(row => row.id).filter(Boolean)
-  const deliveredItemResult = deliveryIds.length ? await safeSelect("delivery_note_items", "delivery_id, product_id, qty", query => query.in("delivery_id", deliveryIds)) : { data: [], error: null }
+  const deliveredItemResult = deliveryIds.length ? await selectRelated("delivery_note_items", "delivery_id, product_id, qty", "delivery_id", deliveryIds) : { data: [], error: null }
   const deliveryOrderById = Object.fromEntries((deliveryResult.data as any[] ?? []).map(row => [row.id, row.sales_order_id]))
   const deliveredByOrderProduct = (deliveredItemResult.data as any[] ?? []).reduce((totals, item) => {
     const key = `${deliveryOrderById[item.delivery_id]}:${item.product_id}`
@@ -1032,7 +1057,7 @@ export async function fetchDeliveryNotes({ isDemo, orgId }: Ctx) {
   const { data, error } = await safeSelect("delivery_notes", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const deliveries = data as any[] ?? []
   const ids = deliveries.map(row => row.id).filter(Boolean)
-  const itemResult = ids.length ? await safeSelect("delivery_note_items", "*", query => query.in("delivery_id", ids)) : { data: [], error: null }
+  const itemResult = ids.length ? await selectRelated("delivery_note_items", "*", "delivery_id", ids) : { data: [], error: null }
   const itemsByDelivery = (itemResult.data as any[] ?? []).reduce((groups, item) => {
     ;(groups[item.delivery_id] ??= []).push(item)
     return groups
@@ -1093,7 +1118,7 @@ export async function fetchSalesReturns({ isDemo, orgId }: Ctx) {
   const { data, error } = await safeSelect("sales_returns", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const returns = data as any[] ?? []
   const ids = returns.map(row => row.id).filter(Boolean)
-  const itemResult = ids.length ? await safeSelect("sales_return_items", "*", query => query.in("return_id", ids)) : { data: [], error: null }
+  const itemResult = ids.length ? await selectRelated("sales_return_items", "*", "return_id", ids) : { data: [], error: null }
   const itemsByReturn = (itemResult.data as any[] ?? []).reduce((groups, item) => {
     ;(groups[item.return_id] ??= []).push(item)
     return groups
@@ -1119,61 +1144,14 @@ export async function fetchInvoices({ isDemo, orgId }: Ctx) {
 // ─── Inventory Balance ───────────────────────────────────────
 export async function fetchInventoryBalance({ isDemo, orgId }: Ctx) {
   if (isDemo) return { data: mock.inventoryBalance, error: null }
-  const [ledgerResult, costLayerResult, reservationResult] = await Promise.all([
-    safeSelect("inventory_ledger", "*", query => orgId ? query.eq("org_id", orgId).order("created_at") : query),
-    safeSelect("inventory_cost_layers", "product_id, warehouse_id, remaining_qty, unit_cost", query => orgId ? query.eq("org_id", orgId).gt("remaining_qty", 0) : query),
-    safeSelect("inventory_reservations", "product_id, warehouse_id, qty", query => orgId ? query.eq("org_id", orgId).eq("status", "ACTIVE") : query),
-  ])
-  const data = ledgerResult.data
-  const groups = new Map<string, any>()
-  for (const row of data as any[] ?? []) {
-    const key = `${row.product_id ?? row.sku}:${row.warehouse_id ?? row.warehouse_name ?? ""}`
-    const current = groups.get(key) ?? {
-      product_id: row.product_id,
-      product_name: row.product_name,
-      product: row.product_name,
-      sku: row.sku,
-      warehouse_id: row.warehouse_id,
-      warehouse_name: row.warehouse_name,
-      warehouse: row.warehouse_name,
-      qty: 0,
-      value: 0,
-    }
-    const delta = toNumber(row.qty_in) - toNumber(row.qty_out)
-    current.qty += delta
-    current.value += delta * toNumber(row.unit_cost)
-    current.updated_at = row.created_at
-    groups.set(key, current)
-  }
-  const layerCosts = new Map<string, { qty: number; value: number }>()
-  for (const layer of costLayerResult.data as any[] ?? []) {
-    const key = `${layer.product_id}:${layer.warehouse_id ?? ""}`
-    const current = layerCosts.get(key) ?? { qty: 0, value: 0 }
-    const qty = toNumber(layer.remaining_qty)
-    current.qty += qty
-    current.value += qty * toNumber(layer.unit_cost)
-    layerCosts.set(key, current)
-  }
-  const reservedByStock = new Map<string, number>()
-  for (const reservation of reservationResult.data as any[] ?? []) {
-    const key = `${reservation.product_id}:${reservation.warehouse_id ?? ""}`
-    reservedByStock.set(key, (reservedByStock.get(key) ?? 0) + toNumber(reservation.qty))
-  }
-  return { data: Array.from(groups.values()).map(row => ({
-    ...row,
-    available: row.qty - (reservedByStock.get(`${row.product_id}:${row.warehouse_id ?? ""}`) ?? 0),
-    reserved: reservedByStock.get(`${row.product_id}:${row.warehouse_id ?? ""}`) ?? 0,
-    incoming: 0,
-    outgoing: 0,
-    unit_cost: layerCosts.get(`${row.product_id}:${row.warehouse_id ?? ""}`)?.qty
-      ? (layerCosts.get(`${row.product_id}:${row.warehouse_id ?? ""}`)?.value ?? 0) /
-        (layerCosts.get(`${row.product_id}:${row.warehouse_id ?? ""}`)?.qty ?? 1)
-      : row.qty ? row.value / row.qty : 0,
-    avgCost: layerCosts.get(`${row.product_id}:${row.warehouse_id ?? ""}`)?.qty
-      ? (layerCosts.get(`${row.product_id}:${row.warehouse_id ?? ""}`)?.value ?? 0) /
-        (layerCosts.get(`${row.product_id}:${row.warehouse_id ?? ""}`)?.qty ?? 1)
-      : row.qty ? row.value / row.qty : 0,
-  })), error: ledgerResult.error ?? costLayerResult.error ?? reservationResult.error }
+  if (!orgId) return { data: [], error: new Error("Authenticated organization is required") }
+  const { data, error } = await safeSelect("live_stock_by_warehouse", "*", query => query.eq("org_id", orgId))
+  return { data: data.map(row => ({
+    ...row, product: row.product_name, warehouse: row.warehouse_name,
+    qty: toNumber(row.qty), reserved: toNumber(row.reserved), available: toNumber(row.available),
+    value: toNumber(row.value), unit_cost: toNumber(row.unit_cost), avgCost: toNumber(row.unit_cost),
+    incoming: 0, outgoing: 0,
+  })), error }
 }
 
 export async function fetchInventoryLedger({ isDemo, orgId }: Ctx) {
@@ -1547,7 +1525,7 @@ export async function fetchGoodsReceipts({ isDemo, orgId }: Ctx) {
   const { data, error } = await safeSelect("goods_receipts", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const receipts = data as any[] ?? []
   const receiptIds = receipts.map(row => row.id).filter(Boolean)
-  const itemResult = receiptIds.length ? await safeSelect("goods_receipt_items", "*", query => query.in("receipt_id", receiptIds)) : { data: [], error: null }
+  const itemResult = receiptIds.length ? await selectRelated("goods_receipt_items", "*", "receipt_id", receiptIds) : { data: [], error: null }
   const itemsByReceipt = (itemResult.data as any[] ?? []).reduce((groups, item) => {
     ;(groups[item.receipt_id] ??= []).push(item)
     return groups
@@ -1560,7 +1538,7 @@ export async function fetchPurchaseReturns({ isDemo, orgId }: Ctx) {
   const { data, error } = await safeSelect("purchase_returns", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const returns = data as any[] ?? []
   const ids = returns.map(row => row.id).filter(Boolean)
-  const itemResult = ids.length ? await safeSelect("purchase_return_items", "*", query => query.in("return_id", ids)) : { data: [], error: null }
+  const itemResult = ids.length ? await selectRelated("purchase_return_items", "*", "return_id", ids) : { data: [], error: null }
   const itemsByReturn = (itemResult.data as any[] ?? []).reduce((groups, item) => {
     ;(groups[item.return_id] ??= []).push(item)
     return groups
@@ -2102,9 +2080,9 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
   const quotationIds = quotationRows.map(row => row.id).filter(Boolean)
   const [itemsResult, allocationResult, reservationResult] = quotationIds.length
     ? await Promise.all([
-        safeSelect("quotation_items", "*", query => query.in("quotation_id", quotationIds)),
-        safeSelect("quotation_allocations", "*", query => query.in("quotation_id", quotationIds)),
-        safeSelect("inventory_reservations", "quotation_id, quotation_allocation_id, status, qty", query => query.in("quotation_id", quotationIds)),
+        selectRelated("quotation_items", "*", "quotation_id", quotationIds),
+        selectRelated("quotation_allocations", "*", "quotation_id", quotationIds),
+        selectRelated("inventory_reservations", "quotation_id, quotation_allocation_id, status, qty", "quotation_id", quotationIds),
       ])
     : [
         { data: [], error: null },
@@ -2114,9 +2092,7 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
   const quotationItems = itemsResult.data as any[] ?? []
   const quotationItemIds = quotationItems.map(item => item.id).filter(Boolean)
   const referenceResult = quotationItemIds.length
-    ? await safeSelect("quotation_item_references", "quotation_item_id, snapshot", query =>
-        query.in("quotation_item_id", quotationItemIds),
-      )
+    ? await selectRelated("quotation_item_references", "quotation_item_id, snapshot", "quotation_item_id", quotationItemIds)
     : { data: [], error: null }
   const referenceByItem = new Map(
     (referenceResult.data as any[] ?? []).map(reference => [reference.quotation_item_id, reference.snapshot]),
@@ -2156,31 +2132,31 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
 
 export async function fetchDashboardData({ isDemo, orgId }: Ctx) {
   if (isDemo) return { data: null, error: null }
-  const [productsResult, salesResult, purchaseResult, receiptResult, ledgerResult, invoiceResult, costLayerResult] = await Promise.all([
+  const [productsResult, salesResult, purchaseResult, receiptResult, ledgerResult, invoiceResult, stockResult] = await Promise.all([
     safeSelect("products", "*", query => orgId ? query.eq("org_id", orgId) : query),
     safeSelect("sales_orders", "*", query => orgId ? query.eq("org_id", orgId) : query),
     safeSelect("purchase_orders", "*", query => orgId ? query.eq("org_id", orgId) : query),
-    safeSelect("goods_receipts", "*", query => orgId ? query.eq("org_id", orgId) : query),
-    safeSelect("inventory_ledger", "*", query => orgId ? query.eq("org_id", orgId) : query),
+    singleSelect("goods_receipts", "*", query => query.eq("org_id", orgId).neq("source", "dataDemo").order("created_at", { ascending: false }).limit(6)),
+    singleSelect("inventory_ledger", "*", query => query.eq("org_id", orgId).neq("source", "dataDemo").order("created_at", { ascending: false }).limit(6)),
     safeSelect("invoices", "*", query => orgId ? query.eq("org_id", orgId) : query),
-    safeSelect("inventory_cost_layers", "product_id, remaining_qty, unit_cost", query => orgId ? query.eq("org_id", orgId).gt("remaining_qty", 0) : query),
+    fetchInventoryBalance({ isDemo, orgId }),
   ])
-  const sourceError = [productsResult, salesResult, purchaseResult, receiptResult, ledgerResult, invoiceResult, costLayerResult].find(result => result.error)?.error
+  const sourceError = [productsResult, salesResult, purchaseResult, receiptResult, ledgerResult, invoiceResult, stockResult].find(result => result.error)?.error
   if (sourceError) return { data: null, error: sourceError }
   const products = productsResult.data as any[]
   const sales = salesResult.data as any[]
   const purchases = purchaseResult.data as any[]
   const receipts = receiptResult.data as any[]
   const ledger = ledgerResult.data as any[]
-  const invoices = invoiceResult.data as any[]
-  const costLayers = costLayerResult.data as any[]
-  const ledgerQtyByProduct = ledger.reduce<Record<string, number>>((totals, row) => {
-    if (row.product_id) totals[row.product_id] = (totals[row.product_id] ?? 0) + toNumber(row.qty_in) - toNumber(row.qty_out)
+  const invoices = (invoiceResult.data as any[]).filter(activeDocument)
+  const stock = stockResult.data as any[]
+  const ledgerQtyByProduct = stock.reduce<Record<string, number>>((totals, row) => {
+    if (row.product_id) totals[row.product_id] = (totals[row.product_id] ?? 0) + toNumber(row.qty)
     return totals
   }, {})
   const receiptIds = receipts.map(row => row.id).filter(Boolean)
   const receiptItemsResult = receiptIds.length
-    ? await safeSelect("goods_receipt_items", "*", query => query.in("receipt_id", receiptIds))
+    ? await selectRelated("goods_receipt_items", "*", "receipt_id", receiptIds)
     : { data: [], error: null }
   const receiptItemsByReceipt = (receiptItemsResult.data as any[] ?? []).reduce((groups, item) => {
     ;(groups[item.receipt_id] ??= []).push(item)
@@ -2188,16 +2164,16 @@ export async function fetchDashboardData({ isDemo, orgId }: Ctx) {
   }, {} as Record<string, any[]>)
   const today = formatDateKeyUtc7()
   const activeSales = sales.filter(row => !["cancelled", "rejected"].includes(String(row.status).toLowerCase()))
-  const activePurchases = purchases.filter(row => !["cancelled", "rejected"].includes(String(row.status).toLowerCase()))
+  const activePurchases = purchases.filter(activeDocument)
   const todaySales = activeSales.filter(row => formatDateKeyUtc7(row.date ?? row.created_at) === today)
   const todayInvoices = invoices.filter(row => formatDateKeyUtc7(row.created_at) === today && String(row.status).toLowerCase() !== "cancelled")
   const todayPurchases = activePurchases.filter(row => formatDateKeyUtc7(row.date ?? row.created_at) === today)
   const receivable = invoices.reduce((sum, row) => sum + toNumber(row.outstanding_amount ?? Math.max(0, toNumber(row.total) - toNumber(row.paid_amount))), 0)
   const payable = activePurchases.reduce((sum, row) => sum + toNumber(row.outstanding_amount ?? Math.max(0, toNumber(row.total) - toNumber(row.paid_amount))), 0)
   const productCategory = new Map(products.map(product => [String(product.id), product.category || "Other"]))
-  const categoryTotals = costLayers.reduce<Record<string, number>>((groups, layer) => {
+  const categoryTotals = stock.reduce<Record<string, number>>((groups, layer) => {
     const name = productCategory.get(String(layer.product_id)) || "Other"
-    groups[name] = (groups[name] || 0) + toNumber(layer.remaining_qty) * toNumber(layer.unit_cost)
+    groups[name] = (groups[name] || 0) + toNumber(layer.value)
     return groups
   }, {})
   const inventoryValue = Object.values(categoryTotals).reduce<number>((sum, value) => sum + value, 0)
@@ -2343,6 +2319,7 @@ export async function upsertQuotation(payload: Record<string, unknown>, { isDemo
     p_items: items,
     p_created_by: source.created_by ?? null,
     p_metadata: {
+      expectedVersion: source.version ?? null,
       quotationNumber: source.quotation_number ?? null,
       title: source.title ?? null,
       project: source.project ?? null,
@@ -2536,6 +2513,10 @@ export async function cancelQuotationAllocation(quotationId: string, { isDemo }:
   if (isDemo) {
     const quotation = (mock.quotations as any[]).find(row => String(row.id) === String(quotationId))
     if (quotation) {
+      if ((mock.purchaseOrders as any[]).some(po => String(po.quotation_id) === String(quotationId)
+        && po.status !== "Completed" && (po.status === "Receiving" || toNumber(po.paid_amount) > 0))) {
+        return { error: new Error("PO_SETTLEMENT_REQUIRED") }
+      }
       for (const allocation of quotation.allocations ?? []) {
         if (String(allocation.reservation_status).toUpperCase() === "ACTIVE") {
           allocation.reservation_status = "RELEASED"

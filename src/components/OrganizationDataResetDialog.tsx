@@ -25,7 +25,7 @@ export default function OrganizationDataResetDialog({
   const verifyAndReset = async (event: FormEvent) => {
     event.preventDefault()
     if (!resetCode.trim()) {
-      setError(vi ? "Nhập mã xác nhận." : "Enter the confirmation code.")
+      setError(vi ? "Nhập mã xác nhận." : "Enter the six-digit authenticator code.")
       return
     }
     setBusy(true)
@@ -90,8 +90,8 @@ export default function OrganizationDataResetDialog({
             <>
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-800">
                 {vi
-                  ? "Thao tác này xóa vĩnh viễn sản phẩm, tồn kho, đơn hàng, báo giá, tài chính, danh mục, cài đặt và nhật ký của tổ chức. Hồ sơ thành viên đã tham gia được giữ lại trong tổ chức trống mới; vai trò và quyền cần cấu hình lại, lời mời đang chờ sẽ bị xóa. Không thể khôi phục dữ liệu cũ."
-                  : "This permanently clears the organization’s products, inventory, orders, quotations, finance records, catalogs, settings, and audit history. Existing member profiles remain in a new empty organization; roles and permissions must be configured again, and pending invitations are removed. Deleted data cannot be restored."}
+                  ? "Thao tác này xóa vĩnh viễn sản phẩm, tồn kho, đơn hàng, báo giá, tài chính, danh mục, cài đặt và nhật ký của tổ chức. Tổ chức, hồ sơ, vai trò và quyền được giữ lại. Lời mời đang chờ sẽ bị xóa. Không thể khôi phục dữ liệu cũ."
+                  : "This permanently clears the organization’s products, inventory, orders, quotations, finance records, catalogs, settings, and audit history. The organization, profiles, roles and permissions remain. Pending invitations are removed. Deleted data cannot be restored."}
               </div>
               {step === 2 && (
                 <label className="block text-xs font-medium text-slate-700">
@@ -143,11 +143,11 @@ export default function OrganizationDataResetDialog({
               <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-800">
                 <div className="mb-1 flex items-center gap-2 font-semibold">
                   <KeyRound size={14} />
-                  {vi ? "Xác nhận lần 3 bằng mã cố định" : "Confirm 3 with fixed code"}
+                  {vi ? "Xác nhận lần 3 bằng ứng dụng xác thực" : "Confirm 3 with authenticator"}
                 </div>
                 {vi
-                  ? "Nhập mã xác nhận để hoàn tất việc xóa dữ liệu."
-                  : "Enter the confirmation code to finish clearing the data."}
+                  ? "Nhập mã 6 chữ số từ ứng dụng xác thực để hoàn tất việc xóa dữ liệu."
+                  : "Enter the six-digit authenticator code to finish clearing the data."}
               </div>
               <label className="block text-xs font-medium text-slate-700">
                 {vi ? "Mã xác nhận" : "Confirmation code"}
@@ -156,7 +156,9 @@ export default function OrganizationDataResetDialog({
                   required
                   type="password"
                   autoComplete="off"
-                  autoCapitalize="characters"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
                   spellCheck={false}
                   value={resetCode}
                   onChange={event => setResetCode(event.target.value.toUpperCase())}
