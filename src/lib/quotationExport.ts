@@ -282,6 +282,10 @@ function quotationFileName(model: QuotationRenderModel, extension: string) {
   return `${base}.${extension}`
 }
 
+function wrappedLines(text: string, width: number) {
+  return String(text ?? "").split(/\r?\n/).reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / width)), 0)
+}
+
 export async function exportQuotationExcel(model: QuotationRenderModel, fallbackLogoUrl = "") {
   const { default: ExcelJS } = await import("exceljs")
   const workbook = new ExcelJS.Workbook()
@@ -323,11 +327,14 @@ export async function exportQuotationExcel(model: QuotationRenderModel, fallback
     sheet.getCell(row, 1).font = { bold: true }; sheet.getCell(row, 7).font = { bold: true }
   })
   const headerRow = sheet.addRow(quotationColumns.map(column => column.label))
+  sheet.pageSetup.printTitlesRow = `${headerRow.number}:${headerRow.number}`
   headerRow.height = 34
   headerRow.eachCell(cell => { cell.font = { bold: true }; cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } }; cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; cell.border = border })
   model.items.forEach(item => {
     const row = sheet.addRow([item.index, item.proposedGoods, item.offeredGoods, item.specificationBrand, item.unit, item.quantity, item.unitPrice, item.subtotal, item.vatRate, item.vatAmount, item.total, item.note])
-    row.height = 30
+    const lines = [item.proposedGoods, item.offeredGoods, item.specificationBrand, item.note]
+      .map((text, i) => wrappedLines(text, [18, 23, 19, 17][i]))
+    row.height = Math.min(409, Math.max(30, Math.max(...lines) * 16 + 6))
     row.eachCell((cell, index) => { cell.border = border; cell.alignment = { vertical: "middle", wrapText: true, horizontal: [1, 5].includes(index) ? "center" : index >= 6 && index <= 11 ? "right" : "left" }; if (index >= 7 && index <= 11 && index !== 9) cell.numFmt = "#,##0" })
   })
   sheet.addRow([])
@@ -336,7 +343,7 @@ export async function exportQuotationExcel(model: QuotationRenderModel, fallback
     const row = sheet.addRow([]); sheet.mergeCells(row.number, 8, row.number, 10); row.getCell(8).value = label; row.getCell(11).value = value; row.getCell(11).numFmt = "#,##0"; row.getCell(8).font = { bold: true }; row.getCell(11).font = { bold: true, color: { argb: index === summaries.length - 1 ? "FFB91C1C" : "FF111827" } }
   })
   const termsRow = sheet.addRow([`Điều khoản:\n${quotationTermLines(model).map(line => `• ${line}`).join("\n")}`])
-  sheet.mergeCells(termsRow.number, 1, termsRow.number, 12); termsRow.height = Math.max(82, 18 + quotationTermLines(model).length * 15); termsRow.getCell(1).alignment = { wrapText: true, vertical: "top" }
+  sheet.mergeCells(termsRow.number, 1, termsRow.number, 12); termsRow.height = Math.min(409, Math.max(82, 18 + quotationTermLines(model).reduce((sum, text) => sum + wrappedLines(text, 140), 0) * 16)); termsRow.getCell(1).alignment = { wrapText: true, vertical: "top" }
   const signatureTitleRow = sheet.addRow([])
   sheet.mergeCells(signatureTitleRow.number, 1, signatureTitleRow.number, 6)
   sheet.mergeCells(signatureTitleRow.number, 7, signatureTitleRow.number, 12)
@@ -360,39 +367,35 @@ export async function exportQuotationPdf(model: QuotationRenderModel, fallbackLo
   const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")])
   const container = window.document.createElement("div")
   container.innerHTML = renderQuotationHtml(model, model.company.logoUrl || fallbackLogoUrl)
-  const exportStyle = window.document.createElement("style")
-  exportStyle.textContent = `.quotation-export-canvas .quotation-row td{position:relative}.quotation-export-canvas .quotation-row .cell-value{position:absolute;left:3px;right:3px;min-height:0;height:auto}`
-  container.classList.add("quotation-export-canvas")
-  container.appendChild(exportStyle)
   container.style.position = "fixed"; container.style.left = "-12000px"; container.style.top = "0"
+  // html2canvas measures baselines in the original document using a hidden
+  // 1px inline image. Counter Tailwind's block reset just for that probe.
+  const metricsStyle = window.document.createElement("style")
+  metricsStyle.textContent = 'body > div[style*="visibility: hidden"] > img[width="1"][height="1"] { display: inline }'
+  container.appendChild(metricsStyle)
   window.document.body.appendChild(container)
   try {
     const pages = Array.from(container.querySelectorAll<HTMLElement>(".quotation-document"))
     if (!pages.length) throw new Error("Quotation preview did not produce any pages")
     await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()))
-    container.querySelectorAll<HTMLTableCellElement>(".quotation-row td").forEach(cell => {
-      const value = cell.querySelector<HTMLElement>(".cell-value")
-      if (!value) return
-      const cellHeight = cell.getBoundingClientRect().height
-      const valueHeight = value.getBoundingClientRect().height
-      const fontSize = Number.parseFloat(window.getComputedStyle(value).fontSize)
-      if (valueHeight <= fontSize * 1.6) {
-        value.style.top = "0px"
-        value.style.lineHeight = `${cellHeight}px`
-      } else {
-        value.style.top = `${Math.max(0, (cellHeight - valueHeight) / 2)}px`
-      }
-    })
+    // Preserve natural table row heights for wrapped descriptions and notes.
+    await window.document.fonts.ready
     const document = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape" })
     const pageWidth = document.internal.pageSize.getWidth()
     const pageHeight = document.internal.pageSize.getHeight()
     for (let index = 0; index < pages.length; index += 1) {
-      const canvas = await html2canvas(pages[index], { scale: 2, backgroundColor: "#ffffff", useCORS: true })
+      const canvas = await html2canvas(pages[index], {
+        scale: 2, backgroundColor: "#ffffff", useCORS: true,
+      })
       if (index > 0) document.addPage()
       const scale = Math.min(pageWidth / canvas.width, pageHeight / canvas.height)
       const imageWidth = canvas.width * scale
       const imageHeight = canvas.height * scale
-      document.addImage(canvas, "PNG", (pageWidth - imageWidth) / 2, 0, imageWidth, imageHeight)
+      document.addImage(canvas, "PNG", (pageWidth - imageWidth) / 2, 0, imageWidth, imageHeight, undefined, "FAST")
+      canvas.width = canvas.height = 0
+      document.setFontSize(8)
+      document.setTextColor(100)
+      document.text(`${index + 1} / ${pages.length}`, pageWidth - 8, pageHeight - 3, { align: "right" })
     }
     document.save(quotationFileName(model, "pdf"))
   } finally { container.remove() }

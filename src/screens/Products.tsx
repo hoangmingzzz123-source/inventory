@@ -10,7 +10,7 @@ import StatusBadge from "../components/StatusBadge"
 import { products as initialProducts } from "../data/mockData"
 import { useDemo } from "../contexts/DemoContext"
 import { useAuth } from "../contexts/AuthContext"
-import { upsertProduct, deleteProduct, fetchLookup, fetchMasterDataPage, type LookupKind, type MasterDataEntity } from "../lib/dataService"
+import { upsertProduct, deleteProduct, fetchLookup, fetchAllMasterRows, fetchMasterDataPage, type LookupKind, type MasterDataEntity } from "../lib/dataService"
 import { useLang } from "../i18n/LangContext"
 import { exportCsv, exportXlsx, printTable } from "./GenericList"
 import { exportRowsToExcel, importFromExcel } from "../lib/excelUtils"
@@ -556,7 +556,6 @@ export default function Products() {
 
   // Products are searched and paged on the server. Keeping a single 20-row
   // page in memory avoids downloading the entire product master.
-  const filtered = products
   const pageSize = 20
   const totalPages = Math.max(1, Math.ceil(totalProducts / pageSize))
   const paged = products
@@ -574,7 +573,38 @@ export default function Products() {
     setTimeout(() => setToast(null), 2500)
   }
 
+  const [exporting, setExporting] = useState(false)
+  async function exportProducts(format: "csv" | "xlsx" | "print") {
+    if (exporting) return
+    const target = format === "print" ? window.open("", "_blank", "width=900,height=700") : null
+    if (format === "print" && !target) {
+      showToast(lang === "vi" ? "Hãy cho phép cửa sổ bật lên để in." : "Allow pop-ups to print.", false)
+      return
+    }
+    setExporting(true)
+    try {
+      const source = await fetchAllMasterRows("products", {
+        isDemo, orgId: profile?.org_id, search,
+        status: filterStatus === "all" ? null : filterStatus,
+        category: filterCategory || null,
+      })
+      const heads = ["SKU", "Barcode", t("productName"), t("category"), "Brand", "Unit", "Avg Cost", "Price", "Available", t("status")]
+      const rows = source.map(p => [p.sku, p.barcode, p.name, p.category, p.brand, p.unit, p.average_cost ?? p.cost, p.price, p.available, p.status])
+      if (target) {
+        if (!target.closed) printTable("products", heads, rows, "WarehouseOS", target)
+      } else if (format === "xlsx") await exportXlsx("products", heads, rows)
+      else exportCsv("products", heads, rows)
+    } catch (error: any) {
+      target?.close()
+      showToast(error?.message ?? String(error), false)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const productRequest = useRef(0)
   const refreshProducts = useCallback(async () => {
+    const request = ++productRequest.current
     setLoadingProducts(true)
     try {
       const result = await fetchMasterDataPage("products", {
@@ -586,19 +616,22 @@ export default function Products() {
         limit: pageSize,
         offset: (page - 1) * pageSize,
       })
+      if (request !== productRequest.current) return
       if (result.error) throw result.error
+      const lastPage = Math.max(1, Math.ceil((result.data?.total ?? 0) / pageSize))
+      if (page > lastPage) { setPage(lastPage); return }
       setProducts(result.data?.items ?? [])
       setTotalProducts(result.data?.total ?? 0)
     } catch (error: any) {
-      showToast(error?.message ?? String(error), false)
+      if (request === productRequest.current) showToast(error?.message ?? String(error), false)
     } finally {
-      setLoadingProducts(false)
+      if (request === productRequest.current) setLoadingProducts(false)
     }
   }, [filterCategory, filterStatus, isDemo, page, profile?.org_id, search])
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refreshProducts(), search ? 300 : 0)
-    return () => window.clearTimeout(timer)
+    return () => { window.clearTimeout(timer); productRequest.current++ }
   }, [refreshProducts, search])
 
   const openCreate = () => { setForm(emptyForm); setShowCreate(true) }
@@ -775,18 +808,14 @@ export default function Products() {
         </button>}
         {can("Master Data", "export") && <div className="relative group">
           <button className="flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
-            <Download size={13} /> {t("export")}
+            <Download size={13} /> {exporting ? "…" : t("export")}
           </button>
-          <div className="absolute top-full left-0 mt-0 hidden group-hover:flex flex-col bg-white border rounded-lg shadow-lg w-32 z-50 overflow-hidden" style={{ borderColor: "var(--border)" }}>
-            <button onClick={() => exportCsv("products", ["SKU", "Barcode", t("productName"), t("category"), "Brand", "Unit", "Avg Cost", "Price", "Available", t("status")], filtered.map(p => [p.sku, p.barcode, p.name, p.category, p.brand, p.unit, (p as any).average_cost ?? p.cost, p.price, p.available, p.status]))} className="px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">CSV</button>
-            <button onClick={() => exportXlsx("products", ["SKU", "Barcode", t("productName"), t("category"), "Brand", "Unit", "Avg Cost", "Price", "Available", t("status")], filtered.map(p => [p.sku, p.barcode, p.name, p.category, p.brand, p.unit, (p as any).average_cost ?? p.cost, p.price, p.available, p.status]))} className="px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">Excel</button>
+          <div className="absolute top-full left-0 mt-0 hidden group-hover:flex group-focus-within:flex flex-col bg-white border rounded-lg shadow-lg w-32 z-50 overflow-hidden" style={{ borderColor: "var(--border)" }}>
+            <button disabled={exporting} onClick={() => void exportProducts("csv")} className="px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">CSV</button>
+            <button disabled={exporting} onClick={() => void exportProducts("xlsx")} className="px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">Excel</button>
           </div>
         </div>}
-        {can("Master Data", "export") && <button onClick={() => printTable(
-          "products",
-          ["SKU", "Barcode", t("productName"), t("category"), "Brand", "Unit", "Avg Cost", "Price", "Available", t("status")],
-          filtered.map(p => [p.sku, p.barcode, p.name, p.category, p.brand, p.unit, (p as any).average_cost ?? p.cost, p.price, p.available, p.status]),
-        )} className="flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
+        {can("Master Data", "export") && <button disabled={exporting} onClick={() => void exportProducts("print")} className="flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
           <Printer size={13} /> {t("print")}
         </button>}
         <div className="flex-1" />
@@ -845,7 +874,7 @@ export default function Products() {
       )}
 
       {/* Content */}
-      <div className="flex-1 overflow-auto">
+      <div key={page} className="flex-1 overflow-auto">
         {paged.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-400">
             <Package size={40} className="text-slate-200" />
@@ -960,7 +989,7 @@ export default function Products() {
           {t("showing")} {totalProducts === 0 ? 0 : (page - 1) * pageSize + 1}–{Math.min((page - 1) * pageSize + products.length, totalProducts)} {t("of")} {totalProducts} {lang === "vi" ? "sản phẩm" : "products"}
         </span>
         <div className="flex items-center gap-1">
-          <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
+          <button aria-label={lang === "vi" ? "Trang trước" : "Previous page"} onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
             className="w-7 h-7 flex items-center justify-center rounded-md border disabled:opacity-40 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
             <ChevronLeft size={13} />
           </button>
@@ -974,7 +1003,7 @@ export default function Products() {
               </button>
             )
           })}
-          <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
+          <button aria-label={lang === "vi" ? "Trang sau" : "Next page"} onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
             className="w-7 h-7 flex items-center justify-center rounded-md border disabled:opacity-40 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
             <ChevronRight size={13} />
           </button>

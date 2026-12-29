@@ -251,7 +251,7 @@ export default function Dashboard({ onNavigate, canAccess }: DashboardProps) {
             </PieChart>
           </ResponsiveContainer>
           {!dashboardInventoryData.length && <div className="-mt-24 mb-16 text-center text-xs text-slate-400">{t("noData")}</div>}
-          <div className="space-y-1.5 mt-1">
+          <div className="space-y-1.5 mt-1 max-h-36 overflow-y-auto">
             {dashboardInventoryData.map((d: any) => (
               <div key={d.name} className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 text-slate-600">
@@ -293,6 +293,7 @@ export default function Dashboard({ onNavigate, canAccess }: DashboardProps) {
               <span className="text-[11px] bg-amber-100 text-amber-700 rounded-full px-2 py-0.5 font-semibold">{dashboardLowStockItems.length}</span>
             </div>
           </div>
+          <div className="max-h-72 overflow-y-auto">
           {dashboardLowStockItems.map((item: any) => (
             <div key={item.sku} className="flex items-center gap-3 px-4 py-2.5 border-b last:border-0 hover:bg-slate-50/60" style={{ borderColor: "var(--border)" }}>
               <div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center flex-shrink-0">
@@ -308,6 +309,7 @@ export default function Dashboard({ onNavigate, canAccess }: DashboardProps) {
               </div>
             </div>
           ))}
+          </div>
           {!dashboardLowStockItems.length && <div className="px-4 py-10 text-center text-xs text-slate-400">{t("noData")}</div>}
         </div>
 

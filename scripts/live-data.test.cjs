@@ -48,3 +48,25 @@ test("ExcelJS preserves Unicode and numeric cells across XLSX round trips", asyn
     150000,
   ])
 })
+
+test("invoice reports follow linked deliveries, exclude reversals and scope the order fallback", async () => {
+  const { invoiceScope, activeDocument } = await import("../src/lib/liveData.ts")
+  const lines = [{ product_id: "A" }, { product_id: "B" }]
+  const deliveries = [
+    { id: "d1", warehouse_id: "w", items: lines, status: "Completed" },
+    { id: "d2", warehouse_id: "w", items: lines, status: "Reversed" },
+    { id: "d3", warehouse_id: "other", items: lines },
+    { id: "d4", warehouse_id: "w", items: [{ product_id: "C" }] },
+  ]
+  const orders = [{ id: "s1", warehouse_id: "w", items: lines }]
+  const match = invoiceScope(deliveries, orders, { productId: "B", warehouseId: "w" })
+  assert.equal(match({ delivery_id: "d1", status: "Paid" }), true)
+  assert.equal(match({ delivery_id: "d1", status: "Cancelled" }), false)
+  for (const id of ["d2", "d3", "d4", "missing"])
+    assert.equal(match({ delivery_id: id, so_id: "s1" }), false)
+  assert.equal(match({ so_id: "s1" }), true)
+  assert.equal(match({}), false)
+  assert.equal(activeDocument({ status: " REVERSED " }), false)
+  assert.equal(invoiceScope([], [], {})({ status: "Paid" }), true)
+  assert.equal(invoiceScope([], [], {})({ status: "Cancelled" }), false)
+})

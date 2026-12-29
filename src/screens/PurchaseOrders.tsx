@@ -1,3 +1,4 @@
+import { usePagination } from "../components/Pagination"
 import { displayLabel } from "../lib/displayLabel"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertCircle, Check, CheckCircle, Download, FileDown, FileSpreadsheet, Plus, Printer, RefreshCw, Search, Trash2, Upload, X, XCircle } from "lucide-react"
@@ -127,6 +128,7 @@ export default function PurchaseOrders() {
     const query = search.trim().toLowerCase()
     return statusMatches && (!query || String(order.ref ?? order.id).toLowerCase().includes(query) || String(order.supplier_name ?? order.supplier ?? "").toLowerCase().includes(query))
   }), [orders, filterStatus, search])
+  const paging = usePagination(filtered, JSON.stringify([filterStatus, search]))
 
   const total = items.reduce((sum, item) => sum + Number(item.qty || 0) * Number(item.unit_cost || 0), 0)
 
@@ -304,7 +306,7 @@ export default function PurchaseOrders() {
         </button>}
         {can("Purchase", "export") && <div className="relative group">
           <button className="flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}><Download size={13} /> {t("export")}</button>
-          <div className="absolute left-0 top-full z-50 hidden w-32 flex-col overflow-hidden rounded-lg border bg-white shadow-lg group-hover:flex" style={{ borderColor: "var(--border)" }}>
+          <div className="absolute left-0 top-full z-50 hidden w-32 flex-col overflow-hidden rounded-lg border bg-white shadow-lg group-hover:flex group-focus-within:flex" style={{ borderColor: "var(--border)" }}>
             <button onClick={() => exportCsv("purchase-orders", exportHeaders, exportRows)} className="px-3 py-2 text-left text-xs hover:bg-slate-50">CSV</button>
             <button onClick={() => exportXlsx("purchase-orders", exportHeaders, exportRows)} className="px-3 py-2 text-left text-xs hover:bg-slate-50">Excel</button>
           </div>
@@ -320,14 +322,14 @@ export default function PurchaseOrders() {
         <button onClick={() => void loadData()} disabled={loading} className="flex h-8 w-8 items-center justify-center rounded-lg border text-slate-500 disabled:opacity-50" style={{ borderColor: "var(--border)" }}><RefreshCw size={13} className={loading ? "animate-spin" : ""} /></button>
       </div>
 
-      <div className="flex-1 overflow-auto">
+      <div ref={paging.ref} className="flex-1 overflow-auto">
         <table className="w-full min-w-[950px] border-collapse text-xs">
           <thead className="sticky top-0 z-10"><tr className="border-b bg-slate-50" style={{ borderColor: "var(--border)" }}>
             {[t("poNumber"), t("supplier"), t("warehouse"), t("status"), t("grandTotal"), lang === "vi" ? "Thanh toán" : "Payment", t("createdBy"), lang === "vi" ? "Ngày tạo" : "Created", ""].map(header => <th key={header} className="whitespace-nowrap px-4 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wider text-slate-500">{header}</th>)}
           </tr></thead>
           <tbody>
             {!loading && filtered.length === 0 && <tr><td colSpan={9} className="py-16 text-center text-sm text-slate-400">{t("noData")}</td></tr>}
-            {filtered.map(order => <tr key={order.id} onClick={() => setShowDetail(order)} className="group cursor-pointer border-b hover:bg-slate-50/60" style={{ borderColor: "var(--border)" }}>
+            {paging.rows.map(order => <tr key={order.id} onClick={() => setShowDetail(order)} className="group cursor-pointer border-b hover:bg-slate-50/60" style={{ borderColor: "var(--border)" }}>
               <td className="px-4 py-2.5 font-semibold text-blue-600 mono">{order.ref}</td>
               <td className="px-4 py-2.5 font-medium text-slate-800">{order.supplier_name ?? order.supplier}</td>
               <td className="px-4 py-2.5 text-slate-600">{order.warehouse_name ?? order.warehouse}</td>
@@ -342,10 +344,7 @@ export default function PurchaseOrders() {
         </table>
       </div>
 
-      <div className="flex flex-shrink-0 items-center justify-between border-t bg-white px-5 py-2.5 text-xs text-slate-500" style={{ borderColor: "var(--border)" }}>
-        <span>{t("showing")} {filtered.length} {t("of")} {orders.length}</span>
-        <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px]">1 / 1</span>
-      </div>
+      {paging.controls}
 
       {showCreate && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setShowCreate(false)}>
         <div className="w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={event => event.stopPropagation()}>

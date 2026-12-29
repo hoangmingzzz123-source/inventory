@@ -1,11 +1,12 @@
+import { usePagination } from "../components/Pagination"
 import { auditSummary, displayLabel } from "../lib/displayLabel"
 import { Edit, Plus, Search, Download, RefreshCw, MoreHorizontal, X, Check, Printer, ArrowRight, AlertTriangle, TrendingUp, TrendingDown, BarChart2, Package, Truck, CreditCard, DollarSign, BookOpen, ArrowLeftRight, Upload, FileDown, FileSpreadsheet, ShoppingCart, Layers, Trash2 } from "lucide-react"
-import { useState, useRef, useEffect, useCallback } from "react"
+import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import StatusBadge from "../components/StatusBadge"
 import { customers, suppliers, warehouses, salesOrders, inventoryBalance, auditLogs, stockLedger } from "../data/mockData"
 import { useDemo } from "../contexts/DemoContext"
 import { useAuth } from "../contexts/AuthContext"
-import { fetchCategories, fetchBrands, fetchCustomers, fetchSuppliers, fetchUnits, fetchWarehouses, fetchGoodsReceipts, fetchInventoryBalance, fetchInventoryLedger, fetchInventoryAdjustments, fetchInventoryTransfers, fetchSalesOrders, fetchPurchaseOrders, fetchProducts, fetchDeliveryNotes, fetchSalesReturns, fetchInvoices, fetchCashBook, fetchFinanceTransactions, fetchAuditEvents, fetchRoles, fetchRolePermissions, fetchCompanySettings, fetchQuotationSettings, fetchUsers, fetchPurchaseReturns, fetchLookup, fetchMasterDataPage, fetchQuotations, deliverQuotationAllocation, upsertCompanySettings, upsertQuotationSettings, upsertCategory, deleteCategory, bulkUpsertCategories, upsertBrand, deleteBrand, bulkUpsertBrands, upsertUnit, deleteUnit, bulkUpsertUnits, recordFinanceTransaction, upsertCustomer, deleteCustomer, upsertSupplier, deleteSupplier, upsertWarehouse, deleteWarehouse, bulkUpsertCustomers, bulkUpsertSuppliers, bulkUpsertWarehouses, upsertRole, deleteRole, upsertRolePermission, updateUserRole, createOrganizationInvitation, createPurchaseReturn, reversePurchaseReturn, upsertInventoryAdjustment, upsertInventoryTransfer, reverseInventoryAdjustment, reverseInventoryTransfer, upsertSalesOrder, deliverSalesOrder, reverseDeliveryNote, createSalesReturn, reverseSalesReturn, type LookupKind, type MasterDataEntity } from "../lib/dataService"
+import { fetchCategories, fetchBrands, fetchCustomers, fetchSuppliers, fetchUnits, fetchWarehouses, fetchGoodsReceipts, fetchInventoryBalance, fetchInventoryLedger, fetchInventoryAdjustments, fetchInventoryTransfers, fetchSalesOrders, fetchPurchaseOrders, fetchProducts, fetchDeliveryNotes, fetchSalesReturns, fetchInvoices, fetchCashBook, fetchFinanceTransactions, fetchAuditEvents, fetchRoles, fetchRolePermissions, fetchCompanySettings, fetchQuotationSettings, fetchUsers, fetchPurchaseReturns, fetchLookup, fetchAllMasterRows, fetchMasterDataPage, fetchQuotations, deliverQuotationAllocation, upsertCompanySettings, upsertQuotationSettings, upsertCategory, deleteCategory, bulkUpsertCategories, upsertBrand, deleteBrand, bulkUpsertBrands, upsertUnit, deleteUnit, bulkUpsertUnits, recordFinanceTransaction, upsertCustomer, deleteCustomer, upsertSupplier, deleteSupplier, upsertWarehouse, deleteWarehouse, bulkUpsertCustomers, bulkUpsertSuppliers, bulkUpsertWarehouses, upsertRole, deleteRole, upsertRolePermission, updateUserRole, createOrganizationInvitation, createPurchaseReturn, reversePurchaseReturn, upsertInventoryAdjustment, upsertInventoryTransfer, reverseInventoryAdjustment, reverseInventoryTransfer, upsertSalesOrder, deliverSalesOrder, reverseDeliveryNote, createSalesReturn, reverseSalesReturn, type LookupKind, type MasterDataEntity } from "../lib/dataService"
 import { useLang } from "../i18n/LangContext"
 import { exportRowsToExcel, importFromExcel, sanitizeSpreadsheetCell, saveExcelWorkbook } from "../lib/excelUtils"
 import { getVietnameseImportHeader } from "../lib/importTemplates"
@@ -25,7 +26,7 @@ import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from "recharts"
 import AsyncPaginatedSelect, { type AsyncSelectOption } from "../components/AsyncPaginatedSelect"
-import { activeDocument, includesProduct } from "../lib/liveData"
+import { activeDocument, includesProduct, invoiceScope } from "../lib/liveData"
 import OrganizationDataResetDialog from "../components/OrganizationDataResetDialog"
 
 const fmt = formatQuantity
@@ -375,7 +376,7 @@ export function Toolbar({ onSearch, search, onCreate, createLabel, onImport, onI
             <button className="flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
               <Download size={13} /> {t("export")}
             </button>
-            <div className="absolute top-full left-0 mt-0 hidden group-hover:flex flex-col bg-white border rounded-lg shadow-lg w-32 z-50 overflow-hidden" style={{ borderColor: "var(--border)" }}>
+            <div className="absolute top-full left-0 mt-0 hidden group-hover:flex group-focus-within:flex flex-col bg-white border rounded-lg shadow-lg w-32 z-50 overflow-hidden" style={{ borderColor: "var(--border)" }}>
               {onExportCsv && <button onClick={onExportCsv} className="px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">CSV</button>}
               {onExportXlsx && <button onClick={onExportXlsx} className="px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">Excel</button>}
             </div>
@@ -426,18 +427,6 @@ export function Toolbar({ onSearch, search, onCreate, createLabel, onImport, onI
         />
       )}
     </>
-  )
-}
-
-function Pager({ count, total, label }: { count: number; total: number; label: string }) {
-  const { t } = useLang()
-  return (
-    <div className="flex items-center justify-between px-5 py-2.5 bg-white border-t flex-shrink-0 text-xs text-slate-500" style={{ borderColor: "var(--border)" }}>
-      <span>{t("showing")} {count} {t("of")} {total} {label}</span>
-      <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px]">
-        {count < total ? (t("scrollToLoadMore") || "Cuộn để tải thêm") : (t("allLoaded") || "Đã tải hết")}
-      </span>
-    </div>
   )
 }
 
@@ -527,8 +516,10 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
   const importKeyField = getImportKeyField(templateCols);
   const existingKeys = data.map((item: any) => item[importKeyField]).filter(Boolean).map(String);
 
+  const masterRequest = useRef(0)
   const loadMasterPage = useCallback(async (reset: boolean) => {
-    if (!isPagedMaster || masterLoadingRef.current) return
+    if (!isPagedMaster || (!reset && masterLoadingRef.current)) return
+    const request = ++masterRequest.current
     masterLoadingRef.current = true
     setMasterLoading(true)
     try {
@@ -540,6 +531,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
         limit: 20,
         offset,
       })
+      if (request !== masterRequest.current) return
       if (result.error) throw result.error
       const page = result.data
       setData((current: any[]) => reset ? (page?.items ?? []) : [
@@ -549,17 +541,19 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
       setMasterTotal(page?.total ?? 0)
       setMasterHasMore(page?.hasMore ?? false)
     } catch (error: any) {
-      showAppToast(error?.message ?? String(error))
+      if (request === masterRequest.current) showAppToast(error?.message ?? String(error))
     } finally {
-      masterLoadingRef.current = false
-      setMasterLoading(false)
+      if (request === masterRequest.current) {
+        masterLoadingRef.current = false
+        setMasterLoading(false)
+      }
     }
   }, [isDemo, isPagedMaster, profile?.org_id, search, setData, templateFile])
 
   useEffect(() => {
     if (!isPagedMaster) return
     const timer = window.setTimeout(() => void loadMasterPage(true), search ? 300 : 0)
-    return () => window.clearTimeout(timer)
+    return () => { window.clearTimeout(timer); masterRequest.current++ }
   }, [isPagedMaster, loadMasterPage, search])
   
   const filtered = isPagedMaster
@@ -567,6 +561,25 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
     : data.filter((item: any) => search === "" || Object.values(item).some((v: any) => String(v).toLowerCase().includes(search.toLowerCase())));
   
   const heads = columns.map((c: any) => c.label);
+  const paging = usePagination(filtered, JSON.stringify([templateFile, search]))
+
+  const exporting = useRef(false)
+  async function exportList(format: "csv" | "xlsx") {
+    if (exporting.current) return
+    exporting.current = true
+    try {
+      const source = isPagedMaster
+        ? await fetchAllMasterRows(templateFile as MasterDataEntity, { isDemo, orgId: profile?.org_id, search })
+        : filtered
+      const rows = source.map((item: any) => columns.map((column: any) => item[column.key]))
+      if (format === "xlsx") await exportXlsx(templateFile, heads, rows)
+      else exportCsv(templateFile, heads, rows)
+    } catch (error: any) {
+      showAppToast(error?.message ?? String(error))
+    } finally {
+      exporting.current = false
+    }
+  }
   
   async function handleUpsert(newItem: any) {
     const res = await handleUpsertFor(templateFile, newItem, isDemo, profile)
@@ -695,11 +708,11 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
       <Toolbar search={search} onSearch={setSearch} onCreate={!readOnly && can(moduleName, "create") ? () => { setEditingItem(null); setShowForm(true); } : undefined} createLabel={lang === "vi" ? "Thêm " + title : "Add " + title}
         templateFile={templateFile} templateCols={!readOnly && can(moduleName, "create") ? templateCols : undefined} existingKeys={existingKeys} onImportRows={!readOnly && can(moduleName, "create") ? handleImportRows : undefined}
         importAliases={importAliases} templateHeaders={templateHeaders} normalizeImportRow={normalizeImportRow} validateImportRow={validateImportRow}
-        onExportCsv={can(moduleName, "export") ? () => exportCsv(templateFile, heads, filtered.map((item: any) => columns.map((c: any) => item[c.key]))) : undefined}
-        onExportXlsx={can(moduleName, "export") ? () => exportXlsx(templateFile, heads, filtered.map((item: any) => columns.map((c: any) => item[c.key]))) : undefined}
+        onExportCsv={can(moduleName, "export") ? () => void exportList("csv") : undefined}
+        onExportXlsx={can(moduleName, "export") ? () => void exportList("xlsx") : undefined}
         onRefresh={isPagedMaster ? () => void loadMasterPage(true) : onRefresh}
       />
-      <div className="flex-1 overflow-auto" onScroll={event => {
+      <div ref={paging.ref} className="flex-1 overflow-auto" onScroll={event => {
         const target = event.currentTarget
         if (isPagedMaster && masterHasMore && !masterLoading && target.scrollHeight - target.scrollTop - target.clientHeight < 80) {
           void loadMasterPage(false)
@@ -713,7 +726,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
             </tr>
           </thead>
           <tbody>
-            {filtered.map((item: any, i: number) => (
+            {(isPagedMaster ? filtered : paging.rows).map((item: any, i: number) => (
               <tr key={i} className="border-b hover:bg-slate-50/60 group cursor-pointer" style={{ borderColor: "var(--border)" }}>
                 {columns.map((c: any, columnIndex: number) => (
                   <td key={c.key} className={"px-4 py-2.5 " + (c.isStatus ? "" : "text-slate-800")}>
@@ -812,7 +825,14 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
           </div>
         </div>
       )}
-      {isPagedMaster && <Pager count={data.length} total={masterTotal} label={title} />}
+      {isPagedMaster ? (
+        <div className="flex shrink-0 items-center justify-between border-t bg-white px-4 py-2 text-xs text-slate-600">
+          <span aria-live="polite">{data.length} / {masterTotal} · {title}</span>
+          {masterHasMore && <button disabled={masterLoading} onClick={() => void loadMasterPage(false)} className="rounded-lg bg-blue-50 px-3 py-2 font-medium text-blue-700 disabled:opacity-50">
+            {masterLoading ? "…" : lang === "vi" ? "Tải thêm" : "Load more"}
+          </button>}
+        </div>
+      ) : paging.controls}
     </div>
   )
 }
@@ -927,9 +947,11 @@ export function SalesOrders() {
   }, [isDemo, profile]);
   const filteredData = data.filter(row => !search || [row.ref, row.doc_no, row.customer, row.customer_name]
     .some(value => String(value ?? "").toLowerCase().includes(search.toLowerCase())))
+  const paging = usePagination(filteredData, search)
+  const exportRows = () => filteredData.map(row => [row.date, row.doc_no, row.customer, row.warehouse_name, row.total, row.status])
   const approve = async (row: any) => { const result = await upsertSalesOrder({ id: row.id, status: "Approved" }, { isDemo, orgId: profile?.org_id }); if (result.error) showAppToast(result.error.message ?? String(result.error)); else await reload() }
   const heads = ["DATE", "DOC_NO", "CUSTOMER", "WAREHOUSE", "TOTAL", "STATUS"]
-  return <><div className="flex h-full flex-col"><Toolbar search={search} onSearch={setSearch} onCreate={can("Sales", "create") ? () => setShowCreate(true) : undefined} createLabel={lang === "vi" ? "Tạo đơn bán" : "Create sales order"} onRefresh={() => void reload()} onExportCsv={can("Sales", "export") ? () => exportCsv("sales-orders", heads, data.map(row => [row.date, row.doc_no, row.customer, row.warehouse_name, row.total, row.status])) : undefined} /><div className="flex-1 overflow-auto"><table className="w-full text-xs"><thead><tr className="border-b bg-slate-50">{[...heads, ""].map(head => <th key={head} className="px-4 py-2.5 text-left text-[10px] font-semibold uppercase text-slate-500">{head}</th>)}</tr></thead><tbody>{filteredData.map(row => <tr key={row.id} className="border-b"><td className="px-4 py-2.5">{row.date}</td><td className="px-4 py-2.5 font-medium text-blue-600">{row.doc_no}</td><td className="px-4 py-2.5">{row.customer}</td><td className="px-4 py-2.5">{row.warehouse_name}</td><td className="px-4 py-2.5 text-right font-semibold mono">{money(row.total)}</td><td className="px-4 py-2.5"><StatusBadge status={row.status} /></td><td className="px-4 py-2.5">{can("Sales", "approve") && ["Draft", "Pending Approval"].includes(row.status) && <button onClick={() => void approve(row)} className="h-7 rounded-lg bg-blue-600 px-2 text-[10px] font-medium text-white">{lang === "vi" ? "Duyệt" : "Approve"}</button>}</td></tr>)}{!filteredData.length && <tr><td colSpan={7} className="py-16 text-center text-slate-400">{lang === "vi" ? "Không có đơn bán phù hợp" : "No matching sales orders"}</td></tr>}</tbody></table></div></div>{showCreate && <SalesDocumentModal kind="order" salesOrders={data} deliveries={[]} onClose={() => setShowCreate(false)} onSaved={reload} />}</>;
+  return <><div className="flex h-full flex-col"><Toolbar search={search} onSearch={setSearch} onCreate={can("Sales", "create") ? () => setShowCreate(true) : undefined} createLabel={lang === "vi" ? "Tạo đơn bán" : "Create sales order"} onRefresh={() => void reload()} onExportCsv={can("Sales", "export") ? () => exportCsv("sales-orders", heads, exportRows()) : undefined} onExportXlsx={can("Sales", "export") ? () => exportXlsx("sales-orders", heads, exportRows()) : undefined} /><div ref={paging.ref} className="flex-1 overflow-auto"><table className="w-full text-xs"><thead><tr className="border-b bg-slate-50">{[...heads, ""].map(head => <th key={head} className="px-4 py-2.5 text-left text-[10px] font-semibold uppercase text-slate-500">{head}</th>)}</tr></thead><tbody>{paging.rows.map(row => <tr key={row.id} className="border-b"><td className="px-4 py-2.5">{row.date}</td><td className="px-4 py-2.5 font-medium text-blue-600">{row.doc_no}</td><td className="px-4 py-2.5">{row.customer}</td><td className="px-4 py-2.5">{row.warehouse_name}</td><td className="px-4 py-2.5 text-right font-semibold mono">{money(row.total)}</td><td className="px-4 py-2.5"><StatusBadge status={row.status} /></td><td className="px-4 py-2.5">{can("Sales", "approve") && ["Draft", "Pending Approval"].includes(row.status) && <button onClick={() => void approve(row)} className="h-7 rounded-lg bg-blue-600 px-2 text-[10px] font-medium text-white">{lang === "vi" ? "Duyệt" : "Approve"}</button>}</td></tr>)}{!filteredData.length && <tr><td colSpan={7} className="py-16 text-center text-slate-400">{lang === "vi" ? "Không có đơn bán phù hợp" : "No matching sales orders"}</td></tr>}</tbody></table></div>{paging.controls}</div>{showCreate && <SalesDocumentModal kind="order" salesOrders={data} deliveries={[]} onClose={() => setShowCreate(false)} onSaved={reload} />}</>;
 }
 
 function makeQuotationDeliveryRef(quotation: any) {
@@ -1319,6 +1341,7 @@ export function Users() {
   const { isDemo } = useDemo()
   const { profile, can } = useAuth()
   const [data, setData] = useState<any[]>([])
+  const paging = usePagination(data, profile?.org_id ?? "")
   const [roles, setRoles] = useState<any[]>([])
   const [error, setError] = useState("")
   const [showInvite, setShowInvite] = useState(false)
@@ -1384,12 +1407,14 @@ export function Users() {
         createLabel={lang === "vi" ? "Mời thành viên" : "Invite member"}
         onRefresh={() => void load()}
         onExportCsv={can("Administration", "export") ? () => exportCsv("users", ["Name", "Email", "Role", "Created"], data.map(row => [row.full_name ?? "", row.email, row.role, row.created_at])) : undefined}
+        onExportXlsx={can("Administration", "export") ? () => exportXlsx("users", ["Name", "Email", "Role", "Created"], data.map(row => [row.full_name ?? "", row.email, row.role, row.created_at])) : undefined}
       />
       {error && <div className="border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700">{error}</div>}
-      <div className="flex-1 overflow-auto"><table className="w-full text-xs"><thead><tr className="border-b bg-slate-50">{[lang === "vi" ? "Họ tên" : "Full name", "Email", "Role", lang === "vi" ? "Ngày tham gia" : "Joined"].map(header => <th key={header} className="px-4 py-2.5 text-left text-[10px] font-semibold uppercase text-slate-500">{header}</th>)}</tr></thead><tbody>
-        {data.map(row => <tr key={row.id} className="border-b"><td className="px-4 py-2.5 font-medium">{row.full_name || "—"}</td><td className="px-4 py-2.5">{row.email}</td><td className="px-4 py-2.5">{can("Administration", "update") && (isCurrentAdmin || String(row.role).toLowerCase() !== "admin") ? <select value={row.role} onChange={event => void changeRole(row.id, event.target.value)} className="h-8 rounded-lg border bg-white px-2 text-xs">{assignableRoles.map(role => <option key={role.id} value={String(role.code).toLowerCase()}>{role.name}</option>)}</select> : row.role}</td><td className="px-4 py-2.5 text-slate-500">{formatDateTimeUtc7(row.created_at)}</td></tr>)}
+      <div ref={paging.ref} className="flex-1 overflow-auto"><table className="w-full text-xs"><thead><tr className="border-b bg-slate-50">{[lang === "vi" ? "Họ tên" : "Full name", "Email", "Role", lang === "vi" ? "Ngày tham gia" : "Joined"].map(header => <th key={header} className="px-4 py-2.5 text-left text-[10px] font-semibold uppercase text-slate-500">{header}</th>)}</tr></thead><tbody>
+        {paging.rows.map(row => <tr key={row.id} className="border-b"><td className="px-4 py-2.5 font-medium">{row.full_name || "—"}</td><td className="px-4 py-2.5">{row.email}</td><td className="px-4 py-2.5">{can("Administration", "update") && (isCurrentAdmin || String(row.role).toLowerCase() !== "admin") ? <select value={row.role} onChange={event => void changeRole(row.id, event.target.value)} className="h-8 rounded-lg border bg-white px-2 text-xs">{assignableRoles.map(role => <option key={role.id} value={String(role.code).toLowerCase()}>{role.name}</option>)}</select> : row.role}</td><td className="px-4 py-2.5 text-slate-500">{formatDateTimeUtc7(row.created_at)}</td></tr>)}
         {!data.length && <tr><td colSpan={4} className="py-16 text-center text-slate-400">{lang === "vi" ? "Chưa có người dùng" : "No users"}</td></tr>}
       </tbody></table></div>
+      {paging.controls}
     </div>
     {showInvite && (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setShowInvite(false)}>
@@ -1637,6 +1662,7 @@ export function AuditLogs() {
   }, [isDemo, profile, lang])
 
   const filtered = dataList.filter(log => search === "" || log.entity.toLowerCase().includes(search.toLowerCase()) || log.user.toLowerCase().includes(search.toLowerCase()))
+  const paging = usePagination(filtered, search)
   const heads = lang === "vi"
     ? ["Đối tượng", "Hành động", "Tham chiếu", "Giá trị cũ", "Giá trị mới", "Người dùng", "Thời gian"]
     : ["Entity", "Action", "Reference", "Old Value", "New Value", "User", "Time"]
@@ -1646,7 +1672,7 @@ export function AuditLogs() {
         onExportCsv={can("Administration", "export") ? () => exportCsv("audit-logs", heads, filtered.map(l => [l.entity, l.action, l.field, l.oldVal, l.newVal, l.user, l.time])) : undefined}
         onExportXlsx={can("Administration", "export") ? () => exportXlsx("audit-logs", heads, filtered.map(l => [l.entity, l.action, l.field, l.oldVal, l.newVal, l.user, l.time])) : undefined}
       />
-      <div className="flex-1 overflow-auto">
+      <div ref={paging.ref} className="flex-1 overflow-auto">
         <table className="w-full text-xs border-collapse min-w-[900px]">
           <thead className="sticky top-0 z-10">
             <tr className="bg-slate-50 border-b" style={{ borderColor: "var(--border)" }}>
@@ -1654,7 +1680,7 @@ export function AuditLogs() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((log, i) => (
+            {paging.rows.map((log, i) => (
               <tr key={i} className="border-b hover:bg-slate-50/60 group cursor-pointer" style={{ borderColor: "var(--border)" }}>
                 <td className="px-4 py-2.5 font-medium text-slate-700">{log.entity}</td>
                 <td className="px-4 py-2.5">
@@ -1676,7 +1702,7 @@ export function AuditLogs() {
           </tbody>
         </table>
       </div>
-      <Pager count={filtered.length} total={dataList.length} label={lang === "vi" ? "bản ghi" : "records"} />
+      {paging.controls}
     </div>
   )
 }
@@ -1719,6 +1745,7 @@ function OutstandingDocuments({ type }: { type: "receivable" | "payable" }) {
   }
   useEffect(() => { void reload() }, [isDemo, profile?.org_id, type])
   const filtered = dataList.filter(row => !search || String(row.ref).toLowerCase().includes(search.toLowerCase()) || String(row.party).toLowerCase().includes(search.toLowerCase()))
+  const paging = usePagination(filtered, search)
   const heads = isReceivable
     ? (lang === "vi" ? ["Số HĐ", "Khách hàng", "Ngày HĐ", "Ngày đến hạn", "Số tiền", "Đã thu", "Còn lại", "Trạng thái"] : ["Invoice", "Customer", "Date", "Due Date", "Amount", "Paid", "Remaining", "Status"])
     : (lang === "vi" ? ["Số PO", "Nhà cung cấp", "Ngày PO", "Ngày đến hạn", "Số tiền", "Đã trả", "Còn lại", "Trạng thái"] : ["PO", "Supplier", "Date", "Due Date", "Amount", "Paid", "Remaining", "Status"])
@@ -1745,7 +1772,7 @@ function OutstandingDocuments({ type }: { type: "receivable" | "payable" }) {
           </div>
         ))}
       </div>
-      <div className="flex-1 overflow-auto">
+      <div ref={paging.ref} className="flex-1 overflow-auto">
         <table className="w-full text-xs border-collapse min-w-[950px]">
           <thead className="sticky top-0 z-10">
             <tr className="bg-slate-50 border-b" style={{ borderColor: "var(--border)" }}>
@@ -1753,7 +1780,7 @@ function OutstandingDocuments({ type }: { type: "receivable" | "payable" }) {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((r) => (
+            {paging.rows.map((r) => (
               <tr key={r.ref} className="border-b hover:bg-slate-50/60" style={{ borderColor: "var(--border)" }}>
                 <td className="px-4 py-2.5 mono text-blue-600 font-medium">{r.ref}</td>
                 <td className="px-4 py-2.5 font-medium text-slate-800">{r.party}</td>
@@ -1768,7 +1795,7 @@ function OutstandingDocuments({ type }: { type: "receivable" | "payable" }) {
           </tbody>
         </table>
       </div>
-      <Pager count={filtered.length} total={dataList.length} label={isReceivable ? (lang === "vi" ? "hóa đơn" : "invoices") : (lang === "vi" ? "đơn mua" : "purchase orders")} />
+      {paging.controls}
       {showCreate && <FinanceTransactionModal transactionType={isReceivable ? "CUSTOMER_RECEIPT" : "SUPPLIER_PAYMENT"} onClose={() => setShowCreate(false)} onSaved={reload} />}
     </div>
   )
@@ -1810,7 +1837,17 @@ export async function exportXlsx(filename: string, heads: string[], rows: (strin
   wsRows.forEach(row => reportSheet.addRow(row.map(sanitizeSpreadsheetCell)))
   reportSheet.getRow(5).font = { bold: true, color: { argb: "FFFFFFFF" } }
   reportSheet.getRow(5).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2563EB" } }
-  reportSheet.columns.forEach(column => { column.width = 18 })
+  reportSheet.views = [{ state: "frozen", ySplit: 5 }]
+  reportSheet.pageSetup = { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "5:5" }
+  if (heads.length) reportSheet.autoFilter = { from: { row: 5, column: 1 }, to: { row: 5 + rows.length, column: heads.length } }
+  reportSheet.columns.forEach(column => {
+    let width = 14
+    column.eachCell?.(cell => {
+      width = Math.max(width, Math.min(48, cell.text.length + 4))
+      cell.alignment = { vertical: "middle", wrapText: true }
+    })
+    column.width = width
+  })
   if (chartData.length) {
     const chartSheet = workbook.addWorksheet("Chart")
     chartSheet.addRow([sanitizeSpreadsheetCell(chartLabel)])
@@ -1855,7 +1892,7 @@ export async function exportXlsx(filename: string, heads: string[], rows: (strin
   await saveExcelWorkbook(workbook, filename)
 }
 
-export function printTable(filename: string, heads: string[], rows: (string | number)[][], companyName = "WarehouseOS") {
+export function printTable(filename: string, heads: string[], rows: (string | number)[][], companyName = "WarehouseOS", target?: Window) {
   const title = getReportTitle(filename)
   const exportDate = getExportDate()
   const htmlRows = rows.map(row => `
@@ -1873,7 +1910,10 @@ export function printTable(filename: string, heads: string[], rows: (string | nu
   .report-title { font-size: 15px; color: #334155; margin-bottom: 2px; }
   .meta { font-size: 12px; color: #64748b; }
   table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-  th, td { border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; vertical-align: top; }
+  @page { size: A4 landscape; margin: 10mm; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th, td { overflow-wrap: anywhere; border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; vertical-align: top; }
   th { background: #f8fafc; color: #334155; font-weight: 700; }
   @media print { body { margin: 10mm; } }
 </style>
@@ -1893,8 +1933,8 @@ export function printTable(filename: string, heads: string[], rows: (string | nu
   <script>window.print()</script>
 </body>
 </html>`
-  const printWindow = window.open("", "_blank", "width=900,height=700")
-  if (!printWindow) return
+  const printWindow = target ?? window.open("", "_blank", "width=900,height=700")
+  if (!printWindow) { showAppToast("Hãy cho phép cửa sổ bật lên để in. / Allow pop-ups to print."); return }
   printWindow.document.write(html)
   printWindow.document.close()
 }
@@ -1920,6 +1960,12 @@ interface LiveReportContext {
   deliveries: any[]
   invoices: any[]
   cashBook: any[]
+}
+
+// Retain numeric cells for sorting and SUM in Excel. Localize only for display.
+function reportAmount(value: unknown) {
+  const amount = Number(value ?? 0)
+  return Number.isFinite(amount) ? amount : 0
 }
 
 function buildReportData(key: string, lang: string, live?: LiveReportContext): ReportData {
@@ -2420,7 +2466,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
       ],
       chartData: Object.entries(grouped).slice(0, 8).map(([label, value], index) => ({ label, value, color: ["#2563eb", "#10b981", "#f59e0b", "#ef4444"][index % 4] })),
       tableHeads: vi ? ["SKU", "Sản phẩm", "Kho", "Tồn", "Tối thiểu", "Giá trị"] : ["SKU", "Product", "Warehouse", "Stock", "Minimum", "Value"],
-      tableRows: rows.map(row => [row.sku ?? "", row.product_name ?? "", row.warehouse_name ?? "", Number(row.qty ?? 0), Number(row.min_qty ?? 0), money(row.value)]),
+      tableRows: rows.map(row => [row.sku ?? "", row.product_name ?? "", row.warehouse_name ?? "", Number(row.qty ?? 0), Number(row.min_qty ?? 0), reportAmount(row.value)]),
     }
   }
   if (live && (key === "Sổ kho" || key === "Stock Ledger")) {
@@ -2443,7 +2489,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
       ],
       chartData: Object.entries(daily).slice(-14).map(([label, values]) => ({ label, value: values.value, value2: values.value2, color: "#2563eb" })),
       tableHeads: vi ? ["Ngày", "Chứng từ", "Sản phẩm", "Nhập", "Xuất", "Tồn"] : ["Date", "Reference", "Product", "In", "Out", "Balance"],
-      tableRows: rows.slice(0, 200).map(row => [row.created_at ? formatDateTimeUtc7(row.created_at) : "", row.ref ?? "", row.product_name ?? "", Number(row.qty_in ?? 0), Number(row.qty_out ?? 0), Number(row.balance ?? 0)]),
+      tableRows: rows.map(row => [row.created_at ? formatDateTimeUtc7(row.created_at) : "", row.ref ?? "", row.product_name ?? "", Number(row.qty_in ?? 0), Number(row.qty_out ?? 0), Number(row.balance ?? 0)]),
     }
   }
   if (live && (key === "Giá trị tồn kho" || key === "Inventory Value")) {
@@ -2461,7 +2507,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     const rows = Object.entries(groups).sort((a, b) => b[1].value - a[1].value)
     const totalValue = rows.reduce((sum, [, value]) => sum + value.value, 0)
     const retailValue = rows.reduce((sum, [, value]) => sum + value.retail, 0)
-    return { ...report, kpis: [{ label: vi ? "Tổng giá trị" : "Total Value", value: `${money(totalValue)} ₫` }, { label: vi ? "Giá bán lẻ dự kiến" : "Potential Retail", value: `${money(retailValue)} ₫` }, { label: vi ? "Biên tiềm năng" : "Potential Margin", value: `${retailValue ? ((retailValue - totalValue) / retailValue * 100).toFixed(1) : "0.0"}%` }, { label: vi ? "Số danh mục" : "Categories", value: fmt(rows.length) }], chartData: rows.slice(0, 12).map(([label, value], index) => ({ label, value: value.value / 1000000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444"][index % 6] })), tableHeads: vi ? ["Danh mục", "Số SKU", "SL tồn", "Giá nhập TB", "Giá trị"] : ["Category", "SKUs", "Qty", "Avg Cost", "Total Value"], tableRows: rows.map(([category, value]) => [category, value.sku.size, value.qty, money(value.qty ? value.value / value.qty : 0), money(value.value)]) }
+    return { ...report, kpis: [{ label: vi ? "Tổng giá trị" : "Total Value", value: `${money(totalValue)} ₫` }, { label: vi ? "Giá bán lẻ dự kiến" : "Potential Retail", value: `${money(retailValue)} ₫` }, { label: vi ? "Biên tiềm năng" : "Potential Margin", value: `${retailValue ? ((retailValue - totalValue) / retailValue * 100).toFixed(1) : "0.0"}%` }, { label: vi ? "Số danh mục" : "Categories", value: fmt(rows.length) }], chartData: rows.slice(0, 12).map(([label, value], index) => ({ label, value: value.value / 1000000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444"][index % 6] })), tableHeads: vi ? ["Danh mục", "Số SKU", "SL tồn", "Giá nhập TB", "Giá trị"] : ["Category", "SKUs", "Qty", "Avg Cost", "Total Value"], tableRows: rows.map(([category, value]) => [category, value.sku.size, value.qty, reportAmount(value.qty ? value.value / value.qty : 0), reportAmount(value.value)]) }
   }
   if (live && (key === "Tồn kho thấp" || key === "Low Stock")) {
     const productById = new Map(live.products.map(product => [String(product.id), product]))
@@ -2474,7 +2520,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     }, {})
     const rows = Object.values(stock).filter(row => row.min > 0 && row.qty <= row.min).sort((a, b) => (a.qty - a.min) - (b.qty - b.min))
     const reorderValue = rows.reduce((sum, row) => sum + Math.max(0, row.min - row.qty) * row.cost, 0)
-    return { ...report, kpis: [{ label: vi ? "SKU hết hàng" : "Out of Stock", value: fmt(rows.filter(row => row.qty <= 0).length) }, { label: vi ? "SKU dưới mức tối thiểu" : "Below Minimum", value: fmt(rows.length) }, { label: vi ? "Giá trị cần nhập tối thiểu" : "Minimum Reorder Value", value: `${money(reorderValue)} ₫` }], chartData: rows.slice(0, 12).map(row => ({ label: row.name, value: row.qty, value2: row.min, color: row.qty <= 0 ? "#ef4444" : "#f59e0b" })), tableHeads: vi ? ["SKU", "Sản phẩm", "Tồn kho", "Tồn tối thiểu", "Thiếu", "Giá trị cần nhập"] : ["SKU", "Product", "Stock", "Minimum", "Shortage", "Reorder Value"], tableRows: rows.map(row => [row.sku, row.name, row.qty, row.min, Math.max(0, row.min - row.qty), money(Math.max(0, row.min - row.qty) * row.cost)]) }
+    return { ...report, kpis: [{ label: vi ? "SKU hết hàng" : "Out of Stock", value: fmt(rows.filter(row => row.qty <= 0).length) }, { label: vi ? "SKU dưới mức tối thiểu" : "Below Minimum", value: fmt(rows.length) }, { label: vi ? "Giá trị cần nhập tối thiểu" : "Minimum Reorder Value", value: `${money(reorderValue)} ₫` }], chartData: rows.slice(0, 12).map(row => ({ label: row.name, value: row.qty, value2: row.min, color: row.qty <= 0 ? "#ef4444" : "#f59e0b" })), tableHeads: vi ? ["SKU", "Sản phẩm", "Tồn kho", "Tồn tối thiểu", "Thiếu", "Giá trị cần nhập"] : ["SKU", "Product", "Stock", "Minimum", "Shortage", "Reorder Value"], tableRows: rows.map(row => [row.sku, row.name, row.qty, row.min, Math.max(0, row.min - row.qty), reportAmount(Math.max(0, row.min - row.qty) * row.cost)]) }
   }
   if (live && (key === "Hàng chậm luân chuyển" || key === "Slow Moving" || key === "Hàng nhanh luân chuyển" || key === "Fast Moving")) {
     const productById = new Map(live.products.map(product => [String(product.id), product]))
@@ -2488,20 +2534,20 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     const soldByProduct = live.deliveries.flatMap(delivery => delivery.items ?? []).reduce<Record<string, number>>((result, item) => { const id = String(item.product_id ?? item.sku ?? ""); result[id] = (result[id] ?? 0) + Number(item.qty ?? 0); return result }, {})
     const isFast = key === "Hàng nhanh luân chuyển" || key === "Fast Moving"
     const rows = Object.entries(stockByProduct).map(([id, stock]) => ({ ...stock, sold: soldByProduct[id] ?? 0, min: Number((productById.get(id) as any)?.min_qty ?? 0) })).filter(row => isFast ? row.sold > 0 : row.qty > 0 && row.sold === 0).sort((a, b) => isFast ? b.sold - a.sold : b.value - a.value)
-    return { ...report, kpis: [{ label: isFast ? (vi ? "SKU có xuất kho" : "SKUs with Sales") : (vi ? "SKU chưa xuất trong kỳ" : "No Sales in Period"), value: fmt(rows.length) }, { label: vi ? "Số lượng tồn" : "Stock on Hand", value: fmt(rows.reduce((sum, row) => sum + row.qty, 0)) }, { label: vi ? "Số lượng đã bán" : "Units Sold", value: fmt(rows.reduce((sum, row) => sum + row.sold, 0)) }], chartData: rows.slice(0, 12).map(row => ({ label: row.name, value: isFast ? row.sold : row.value / 1000000, color: isFast ? "#10b981" : "#f59e0b" })), tableHeads: vi ? ["SKU", "Sản phẩm", "Đã bán trong kỳ", "Tồn kho", "Mức tối thiểu", "Giá trị tồn"] : ["SKU", "Product", "Sold in Period", "Stock", "Minimum", "Stock Value"], tableRows: rows.map(row => [row.sku, row.name, row.sold, row.qty, row.min, money(row.value)]) }
+    return { ...report, kpis: [{ label: isFast ? (vi ? "SKU có xuất kho" : "SKUs with Sales") : (vi ? "SKU chưa xuất trong kỳ" : "No Sales in Period"), value: fmt(rows.length) }, { label: vi ? "Số lượng tồn" : "Stock on Hand", value: fmt(rows.reduce((sum, row) => sum + row.qty, 0)) }, { label: vi ? "Số lượng đã bán" : "Units Sold", value: fmt(rows.reduce((sum, row) => sum + row.sold, 0)) }], chartData: rows.slice(0, 12).map(row => ({ label: row.name, value: isFast ? row.sold : row.value / 1000000, color: isFast ? "#10b981" : "#f59e0b" })), tableHeads: vi ? ["SKU", "Sản phẩm", "Đã bán trong kỳ", "Tồn kho", "Mức tối thiểu", "Giá trị tồn"] : ["SKU", "Product", "Sold in Period", "Stock", "Minimum", "Stock Value"], tableRows: rows.map(row => [row.sku, row.name, row.sold, row.qty, row.min, reportAmount(row.value)]) }
   }
   if (live && (key === "Doanh thu tổng hợp" || key === "Revenue Summary")) {
     const rows = live.invoices.filter(row => activeDocument(row))
     const total = rows.reduce((sum, row) => sum + Number(row.total ?? row.amount ?? 0), 0)
     const daily = rows.reduce<Record<string, number>>((groups, row) => { const label = row.created_at ? formatDateKeyUtc7(row.created_at) : "-"; groups[label] = (groups[label] ?? 0) + Number(row.total ?? row.amount ?? 0); return groups }, {})
-    return { ...report, kpis: [{ label: vi ? "Tổng doanh thu" : "Total Revenue", value: `${money(total)} ₫` }, { label: vi ? "Số hóa đơn" : "Invoices", value: fmt(rows.length) }, { label: vi ? "Giá trị trung bình" : "Average", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Phiếu giao" : "Deliveries", value: fmt(live.deliveries.length) }], chartData: Object.entries(daily).slice(-14).map(([label, value]) => ({ label, value: value / 1000000, color: "#2563eb" })), tableHeads: vi ? ["Hóa đơn", "Khách hàng", "Phiếu giao", "Doanh thu", "Trạng thái"] : ["Invoice", "Customer", "Delivery", "Revenue", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.customer_name ?? "", row.delivery_ref ?? "", money(row.total ?? row.amount), row.status ?? ""]) }
+    return { ...report, kpis: [{ label: vi ? "Tổng doanh thu" : "Total Revenue", value: `${money(total)} ₫` }, { label: vi ? "Số hóa đơn" : "Invoices", value: fmt(rows.length) }, { label: vi ? "Giá trị trung bình" : "Average", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Phiếu giao" : "Deliveries", value: fmt(live.deliveries.length) }], chartData: Object.entries(daily).slice(-14).map(([label, value]) => ({ label, value: value / 1000000, color: "#2563eb" })), tableHeads: vi ? ["Hóa đơn", "Khách hàng", "Phiếu giao", "Doanh thu", "Trạng thái"] : ["Invoice", "Customer", "Delivery", "Revenue", "Status"], tableRows: rows.map(row => [row.ref ?? "", row.customer_name ?? "", row.delivery_ref ?? "", reportAmount(row.total ?? row.amount), row.status ?? ""]) }
   }
   if (live && (key === "Lãi gộp" || key === "Gross Profit")) {
     const lines = live.deliveries.flatMap(row => (row.items ?? []).map((item: any) => ({ ...item, date: row.created_at })))
     const revenue = lines.reduce((sum, item) => sum + Number(item.qty ?? 0) * Number(item.unit_price ?? 0), 0)
     const cost = lines.reduce((sum, item) => sum + Number(item.qty ?? 0) * Number(item.unit_cost ?? 0), 0)
     const profit = revenue - cost
-    return { ...report, kpis: [{ label: vi ? "Doanh thu" : "Revenue", value: `${money(revenue)} ₫` }, { label: vi ? "Giá vốn" : "COGS", value: `${money(cost)} ₫` }, { label: vi ? "Lãi gộp" : "Gross Profit", value: `${money(profit)} ₫` }, { label: vi ? "Biên lợi nhuận" : "Margin", value: `${revenue ? (profit / revenue * 100).toFixed(1) : "0.0"}%` }], chartData: [{ label: vi ? "Doanh thu" : "Revenue", value: revenue / 1000000, value2: profit / 1000000, color: "#2563eb" }], tableHeads: vi ? ["Sản phẩm", "Doanh thu", "Giá vốn", "Lãi gộp"] : ["Product", "Revenue", "COGS", "Gross Profit"], tableRows: lines.slice(0, 200).map(item => [item.product_name ?? "", money(Number(item.qty ?? 0) * Number(item.unit_price ?? 0)), money(Number(item.qty ?? 0) * Number(item.unit_cost ?? 0)), money(Number(item.qty ?? 0) * (Number(item.unit_price ?? 0) - Number(item.unit_cost ?? 0)))]) }
+    return { ...report, kpis: [{ label: vi ? "Doanh thu" : "Revenue", value: `${money(revenue)} ₫` }, { label: vi ? "Giá vốn" : "COGS", value: `${money(cost)} ₫` }, { label: vi ? "Lãi gộp" : "Gross Profit", value: `${money(profit)} ₫` }, { label: vi ? "Biên lợi nhuận" : "Margin", value: `${revenue ? (profit / revenue * 100).toFixed(1) : "0.0"}%` }], chartData: [{ label: vi ? "Doanh thu" : "Revenue", value: revenue / 1000000, value2: profit / 1000000, color: "#2563eb" }], tableHeads: vi ? ["Sản phẩm", "Doanh thu", "Giá vốn", "Lãi gộp"] : ["Product", "Revenue", "COGS", "Gross Profit"], tableRows: lines.map(item => [item.product_name ?? "", reportAmount(Number(item.qty ?? 0) * Number(item.unit_price ?? 0)), reportAmount(Number(item.qty ?? 0) * Number(item.unit_cost ?? 0)), reportAmount(Number(item.qty ?? 0) * (Number(item.unit_price ?? 0) - Number(item.unit_cost ?? 0)))]) }
   }
   if (live && (key === "Xếp hạng khách hàng" || key === "Customer Ranking")) {
     const grouped = live.invoices.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; revenue: number; debt: number }>>((result, row) => {
@@ -2514,7 +2560,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     }, {})
     const rows = Object.values(grouped).sort((a, b) => b.revenue - a.revenue)
     const total = rows.reduce((sum, row) => sum + row.revenue, 0)
-    return { ...report, kpis: [{ label: vi ? "Khách hàng có doanh thu" : "Revenue Customers", value: fmt(rows.length) }, { label: vi ? "Tổng doanh thu" : "Total Revenue", value: `${money(total)} ₫` }, { label: vi ? "Top 5 chiếm" : "Top 5 Share", value: `${total ? (rows.slice(0, 5).reduce((sum, row) => sum + row.revenue, 0) / total * 100).toFixed(1) : "0.0"}%` }, { label: vi ? "Tổng công nợ" : "Outstanding", value: `${money(rows.reduce((sum, row) => sum + row.debt, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b"][index % 5] })), tableHeads: vi ? ["#", "Khách hàng", "Số hóa đơn", "Doanh thu", "Công nợ"] : ["#", "Customer", "Invoices", "Revenue", "Outstanding"], tableRows: rows.map((row, index) => [index + 1, row.name, row.orders, money(row.revenue), money(row.debt)]) }
+    return { ...report, kpis: [{ label: vi ? "Khách hàng có doanh thu" : "Revenue Customers", value: fmt(rows.length) }, { label: vi ? "Tổng doanh thu" : "Total Revenue", value: `${money(total)} ₫` }, { label: vi ? "Top 5 chiếm" : "Top 5 Share", value: `${total ? (rows.slice(0, 5).reduce((sum, row) => sum + row.revenue, 0) / total * 100).toFixed(1) : "0.0"}%` }, { label: vi ? "Tổng công nợ" : "Outstanding", value: `${money(rows.reduce((sum, row) => sum + row.debt, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b"][index % 5] })), tableHeads: vi ? ["#", "Khách hàng", "Số hóa đơn", "Doanh thu", "Công nợ"] : ["#", "Customer", "Invoices", "Revenue", "Outstanding"], tableRows: rows.map((row, index) => [index + 1, row.name, row.orders, reportAmount(row.revenue), reportAmount(row.debt)]) }
   }
   if (live && (key === "Xếp hạng sản phẩm" || key === "Product Ranking")) {
     const grouped = live.deliveries.flatMap(delivery => delivery.items ?? []).reduce<Record<string, { sku: string; name: string; qty: number; revenue: number; cost: number }>>((result, item) => {
@@ -2526,7 +2572,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
       return result
     }, {})
     const rows = Object.values(grouped).sort((a, b) => b.qty - a.qty)
-    return { ...report, kpis: [{ label: vi ? "SKU đã bán" : "SKUs Sold", value: fmt(rows.length) }, { label: vi ? "Số lượng bán" : "Units Sold", value: fmt(rows.reduce((sum, row) => sum + row.qty, 0)) }, { label: vi ? "Sản phẩm bán chạy nhất" : "Best Seller", value: rows[0]?.name ?? "—" }, { label: vi ? "Doanh thu" : "Revenue", value: `${money(rows.reduce((sum, row) => sum + row.revenue, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b"][index % 5] })), tableHeads: vi ? ["#", "SKU", "Sản phẩm", "SL bán", "Doanh thu", "Biên LN"] : ["#", "SKU", "Product", "Qty", "Revenue", "Margin"], tableRows: rows.map((row, index) => [index + 1, row.sku, row.name, row.qty, money(row.revenue), `${row.revenue ? ((row.revenue - row.cost) / row.revenue * 100).toFixed(1) : "0.0"}%`]) }
+    return { ...report, kpis: [{ label: vi ? "SKU đã bán" : "SKUs Sold", value: fmt(rows.length) }, { label: vi ? "Số lượng bán" : "Units Sold", value: fmt(rows.reduce((sum, row) => sum + row.qty, 0)) }, { label: vi ? "Sản phẩm bán chạy nhất" : "Best Seller", value: rows[0]?.name ?? "—" }, { label: vi ? "Doanh thu" : "Revenue", value: `${money(rows.reduce((sum, row) => sum + row.revenue, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#2563eb", "#8b5cf6", "#06b6d4", "#10b981", "#f59e0b"][index % 5] })), tableHeads: vi ? ["#", "SKU", "Sản phẩm", "SL bán", "Doanh thu", "Biên LN"] : ["#", "SKU", "Product", "Qty", "Revenue", "Margin"], tableRows: rows.map((row, index) => [index + 1, row.sku, row.name, row.qty, reportAmount(row.revenue), `${row.revenue ? ((row.revenue - row.cost) / row.revenue * 100).toFixed(1) : "0.0"}%`]) }
   }
   if (live && (key === "Doanh thu theo nhân viên" || key === "Sales by Employee")) {
     const grouped = live.salesOrders.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; revenue: number }>>((result, row) => {
@@ -2538,12 +2584,12 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     }, {})
     const rows = Object.values(grouped).sort((a, b) => b.revenue - a.revenue)
     const total = rows.reduce((sum, row) => sum + row.revenue, 0)
-    return { ...report, kpis: [{ label: vi ? "Nhân viên bán hàng" : "Sales Staff", value: fmt(rows.length) }, { label: vi ? "Giá trị đơn bán" : "Sales Order Value", value: `${money(total)} ₫` }, { label: vi ? "TB mỗi nhân viên" : "Average per Staff", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Nhân viên dẫn đầu" : "Top Performer", value: rows[0]?.name ?? "—" }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#10b981", "#2563eb", "#8b5cf6", "#06b6d4"][index % 4] })), tableHeads: vi ? ["Nhân viên", "Số đơn", "Giá trị đơn", "% Tổng"] : ["Employee", "Orders", "Order Value", "% Total"], tableRows: rows.map(row => [row.name, row.orders, money(row.revenue), `${total ? (row.revenue / total * 100).toFixed(1) : "0.0"}%`]) }
+    return { ...report, kpis: [{ label: vi ? "Nhân viên bán hàng" : "Sales Staff", value: fmt(rows.length) }, { label: vi ? "Giá trị đơn bán" : "Sales Order Value", value: `${money(total)} ₫` }, { label: vi ? "TB mỗi nhân viên" : "Average per Staff", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Nhân viên dẫn đầu" : "Top Performer", value: rows[0]?.name ?? "—" }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.revenue / 1000000, color: ["#10b981", "#2563eb", "#8b5cf6", "#06b6d4"][index % 4] })), tableHeads: vi ? ["Nhân viên", "Số đơn", "Giá trị đơn", "% Tổng"] : ["Employee", "Orders", "Order Value", "% Total"], tableRows: rows.map(row => [row.name, row.orders, reportAmount(row.revenue), `${total ? (row.revenue / total * 100).toFixed(1) : "0.0"}%`]) }
   }
   if (live && (key === "Tổng hợp mua hàng" || key === "Purchase Summary")) {
     const rows = live.purchases.filter(row => activeDocument(row))
     const total = rows.reduce((sum, row) => sum + Number(row.total ?? 0), 0)
-    return { ...report, kpis: [{ label: vi ? "Tổng mua hàng" : "Purchase Value", value: `${money(total)} ₫` }, { label: vi ? "Số đơn mua" : "Purchase Orders", value: fmt(rows.length) }, { label: vi ? "Phiếu nhập" : "Receipts", value: fmt(live.receipts.length) }], chartData: rows.slice(0, 14).map(row => ({ label: row.ref ?? "-", value: Number(row.total ?? 0) / 1000000, color: "#7c3aed" })), tableHeads: vi ? ["Đơn mua", "Nhà cung cấp", "Kho", "Giá trị", "Trạng thái"] : ["PO", "Supplier", "Warehouse", "Value", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.supplier_name ?? row.supplier ?? "", row.warehouse_name ?? row.warehouse ?? "", money(row.total), row.status ?? ""]) }
+    return { ...report, kpis: [{ label: vi ? "Tổng mua hàng" : "Purchase Value", value: `${money(total)} ₫` }, { label: vi ? "Số đơn mua" : "Purchase Orders", value: fmt(rows.length) }, { label: vi ? "Phiếu nhập" : "Receipts", value: fmt(live.receipts.length) }], chartData: rows.slice(0, 14).map(row => ({ label: row.ref ?? "-", value: Number(row.total ?? 0) / 1000000, color: "#7c3aed" })), tableHeads: vi ? ["Đơn mua", "Nhà cung cấp", "Kho", "Giá trị", "Trạng thái"] : ["PO", "Supplier", "Warehouse", "Value", "Status"], tableRows: rows.map(row => [row.ref ?? "", row.supplier_name ?? row.supplier ?? "", row.warehouse_name ?? row.warehouse ?? "", reportAmount(row.total), row.status ?? ""]) }
   }
   if (live && (key === "Xếp hạng nhà cung cấp" || key === "Supplier Ranking")) {
     const grouped = live.purchases.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; value: number; paid: number }>>((result, row) => {
@@ -2555,7 +2601,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
       return result
     }, {})
     const rows = Object.values(grouped).sort((a, b) => b.value - a.value)
-    return { ...report, kpis: [{ label: vi ? "Nhà cung cấp" : "Suppliers", value: fmt(rows.length) }, { label: vi ? "Tổng giá trị mua" : "Purchase Value", value: `${money(rows.reduce((sum, row) => sum + row.value, 0))} ₫` }, { label: vi ? "Đã thanh toán" : "Paid", value: `${money(rows.reduce((sum, row) => sum + row.paid, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.value / 1000000, color: ["#8b5cf6", "#2563eb", "#06b6d4", "#f59e0b", "#10b981"][index % 5] })), tableHeads: vi ? ["#", "Nhà cung cấp", "Số PO", "Giá trị", "Đã thanh toán"] : ["#", "Supplier", "POs", "Value", "Paid"], tableRows: rows.map((row, index) => [index + 1, row.name, row.orders, money(row.value), money(row.paid)]) }
+    return { ...report, kpis: [{ label: vi ? "Nhà cung cấp" : "Suppliers", value: fmt(rows.length) }, { label: vi ? "Tổng giá trị mua" : "Purchase Value", value: `${money(rows.reduce((sum, row) => sum + row.value, 0))} ₫` }, { label: vi ? "Đã thanh toán" : "Paid", value: `${money(rows.reduce((sum, row) => sum + row.paid, 0))} ₫` }], chartData: rows.slice(0, 10).map((row, index) => ({ label: row.name, value: row.value / 1000000, color: ["#8b5cf6", "#2563eb", "#06b6d4", "#f59e0b", "#10b981"][index % 5] })), tableHeads: vi ? ["#", "Nhà cung cấp", "Số PO", "Giá trị", "Đã thanh toán"] : ["#", "Supplier", "POs", "Value", "Paid"], tableRows: rows.map((row, index) => [index + 1, row.name, row.orders, reportAmount(row.value), reportAmount(row.paid)]) }
   }
   if (live && (key === "Xu hướng mua hàng" || key === "Purchase Trend")) {
     const grouped = live.purchases.filter(row => activeDocument(row)).reduce<Record<string, { count: number; value: number; suppliers: Record<string, number> }>>((result, row) => {
@@ -2569,7 +2615,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     }, {})
     const rows = Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b))
     const total = rows.reduce((sum, [, value]) => sum + value.value, 0)
-    return { ...report, kpis: [{ label: vi ? "Số tháng có dữ liệu" : "Months", value: fmt(rows.length) }, { label: vi ? "Trung bình/tháng" : "Monthly Average", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Tổng trong kỳ" : "Period Total", value: `${money(total)} ₫` }], chartData: rows.map(([label, value]) => ({ label, value: value.value / 1000000, color: "#7c3aed" })), tableHeads: vi ? ["Tháng", "Số PO", "Giá trị", "Nhà cung cấp lớn nhất"] : ["Month", "POs", "Value", "Top Supplier"], tableRows: rows.map(([monthKey, value]) => [monthKey, value.count, money(value.value), Object.entries(value.suppliers).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "—"]) }
+    return { ...report, kpis: [{ label: vi ? "Số tháng có dữ liệu" : "Months", value: fmt(rows.length) }, { label: vi ? "Trung bình/tháng" : "Monthly Average", value: `${money(rows.length ? total / rows.length : 0)} ₫` }, { label: vi ? "Tổng trong kỳ" : "Period Total", value: `${money(total)} ₫` }], chartData: rows.map(([label, value]) => ({ label, value: value.value / 1000000, color: "#7c3aed" })), tableHeads: vi ? ["Tháng", "Số PO", "Giá trị", "Nhà cung cấp lớn nhất"] : ["Month", "POs", "Value", "Top Supplier"], tableRows: rows.map(([monthKey, value]) => [monthKey, value.count, reportAmount(value.value), Object.entries(value.suppliers).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "—"]) }
   }
   if (live && (key === "Tổng hợp nhập kho" || key === "GRN Summary")) {
     const rows = live.receipts
@@ -2582,7 +2628,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     const rows = live.cashBook
     const receipts = rows.filter(row => String(row.type).toLowerCase() === "receipt").reduce((sum, row) => sum + Number(row.amount ?? 0), 0)
     const payments = rows.filter(row => String(row.type).toLowerCase() === "payment").reduce((sum, row) => sum + Number(row.amount ?? 0), 0)
-    return { ...report, kpis: [{ label: vi ? "Thu" : "Receipts", value: `${money(receipts)} ₫` }, { label: vi ? "Chi" : "Payments", value: `${money(payments)} ₫` }, { label: vi ? "Số dư" : "Balance", value: `${money(calculateCashBalance(rows))} ₫` }], chartData: rows.slice(0, 14).map(row => ({ label: row.ref ?? "-", value: Number(row.amount ?? 0), color: String(row.type).toLowerCase() === "receipt" ? "#10b981" : "#ef4444" })), tableHeads: vi ? ["Ngày", "Loại", "Diễn giải", "Thu", "Chi", "Số dư"] : ["Date", "Type", "Description", "In", "Out", "Balance"], tableRows: rows.slice(0, 200).map(row => [row.created_at ? formatDateTimeUtc7(row.created_at) : "", row.type ?? "", row.description ?? "", String(row.type).toLowerCase() === "receipt" ? money(row.amount) : "", String(row.type).toLowerCase() === "payment" ? money(row.amount) : "", money(row.balance)]) }
+    return { ...report, kpis: [{ label: vi ? "Thu" : "Receipts", value: `${money(receipts)} ₫` }, { label: vi ? "Chi" : "Payments", value: `${money(payments)} ₫` }, { label: vi ? "Số dư" : "Balance", value: `${money(calculateCashBalance(rows))} ₫` }], chartData: rows.slice(0, 14).map(row => ({ label: row.ref ?? "-", value: Number(row.amount ?? 0), color: String(row.type).toLowerCase() === "receipt" ? "#10b981" : "#ef4444" })), tableHeads: vi ? ["Ngày", "Loại", "Diễn giải", "Thu", "Chi", "Số dư"] : ["Date", "Type", "Description", "In", "Out", "Balance"], tableRows: rows.map(row => [row.created_at ? formatDateTimeUtc7(row.created_at) : "", row.type ?? "", row.description ?? "", String(row.type).toLowerCase() === "receipt" ? reportAmount(row.amount) : "", String(row.type).toLowerCase() === "payment" ? reportAmount(row.amount) : "", reportAmount(row.balance)]) }
   }
   if (live && (key === "Tổng hợp chi phí" || key === "Expense Summary")) {
     const payments = live.cashBook.filter(row => String(row.type).toLowerCase() === "payment")
@@ -2595,19 +2641,19 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
     }, {})
     const rows = Object.entries(grouped).sort((a, b) => b[1].amount - a[1].amount)
     const total = rows.reduce((sum, [, value]) => sum + value.amount, 0)
-    return { ...report, kpis: [{ label: vi ? "Tổng chi" : "Total Expenses", value: `${money(total)} ₫` }, { label: vi ? "Số khoản chi" : "Payments", value: fmt(payments.length) }, { label: vi ? "Khoản chi trung bình" : "Average Payment", value: `${money(payments.length ? total / payments.length : 0)} ₫` }], chartData: rows.map(([label, value], index) => ({ label, value: value.amount / 1000000, color: ["#ef4444", "#f59e0b", "#8b5cf6", "#2563eb"][index % 4] })), tableHeads: vi ? ["Nhóm chi", "Số giao dịch", "Số tiền"] : ["Expense Group", "Transactions", "Amount"], tableRows: rows.map(([label, value]) => [label, value.count, money(value.amount)]) }
+    return { ...report, kpis: [{ label: vi ? "Tổng chi" : "Total Expenses", value: `${money(total)} ₫` }, { label: vi ? "Số khoản chi" : "Payments", value: fmt(payments.length) }, { label: vi ? "Khoản chi trung bình" : "Average Payment", value: `${money(payments.length ? total / payments.length : 0)} ₫` }], chartData: rows.map(([label, value], index) => ({ label, value: value.amount / 1000000, color: ["#ef4444", "#f59e0b", "#8b5cf6", "#2563eb"][index % 4] })), tableHeads: vi ? ["Nhóm chi", "Số giao dịch", "Số tiền"] : ["Expense Group", "Transactions", "Amount"], tableRows: rows.map(([label, value]) => [label, value.count, reportAmount(value.amount)]) }
   }
   if (live && (key === "Tuổi nợ phải thu" || key === "Receivable Aging")) {
     const rows = live.invoices.filter(row => Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))) > 0 && activeDocument(row))
     const buckets = buildAgingBuckets(rows, ["outstanding_amount", "remaining", "outstanding", "total", "amount"])
     const total = Object.values(buckets).reduce((sum, value) => sum + value, 0)
-    return { ...report, kpis: [{ label: vi ? "Tổng phải thu" : "Total Receivable", value: `${money(total)} ₫` }, { label: vi ? "Hóa đơn mở" : "Open Invoices", value: fmt(rows.length) }], chartData: Object.entries(buckets).map(([label, value]) => ({ label, value: value / 1000000, color: "#f59e0b" })), tableHeads: vi ? ["Hóa đơn", "Khách hàng", "Đến hạn", "Còn phải thu", "Trạng thái"] : ["Invoice", "Customer", "Due", "Outstanding", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.customer_name ?? "", row.due_date ?? row.due ?? row.created_at ?? "", money(row.outstanding_amount ?? row.remaining ?? row.outstanding ?? row.total ?? row.amount), row.status ?? ""]) }
+    return { ...report, kpis: [{ label: vi ? "Tổng phải thu" : "Total Receivable", value: `${money(total)} ₫` }, { label: vi ? "Hóa đơn mở" : "Open Invoices", value: fmt(rows.length) }], chartData: Object.entries(buckets).map(([label, value]) => ({ label, value: value / 1000000, color: "#f59e0b" })), tableHeads: vi ? ["Hóa đơn", "Khách hàng", "Đến hạn", "Còn phải thu", "Trạng thái"] : ["Invoice", "Customer", "Due", "Outstanding", "Status"], tableRows: rows.map(row => [row.ref ?? "", row.customer_name ?? "", row.due_date ?? row.due ?? row.created_at ?? "", reportAmount(row.outstanding_amount ?? row.remaining ?? row.outstanding ?? row.total ?? row.amount), row.status ?? ""]) }
   }
   if (live && (key === "Tuổi nợ phải trả" || key === "Payable Aging")) {
     const rows = live.purchases.filter(row => Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))) > 0 && activeDocument(row))
     const buckets = buildAgingBuckets(rows, ["outstanding_amount", "remaining", "outstanding", "total"])
     const total = Object.values(buckets).reduce((sum, value) => sum + value, 0)
-    return { ...report, kpis: [{ label: vi ? "Tổng phải trả" : "Total Payable", value: `${money(total)} ₫` }, { label: vi ? "Đơn mua mở" : "Open POs", value: fmt(rows.length) }], chartData: Object.entries(buckets).map(([label, value]) => ({ label, value: value / 1000000, color: "#ef4444" })), tableHeads: vi ? ["Đơn mua", "Nhà cung cấp", "Đến hạn", "Còn phải trả", "Trạng thái"] : ["PO", "Supplier", "Due", "Outstanding", "Status"], tableRows: rows.slice(0, 200).map(row => [row.ref ?? "", row.supplier_name ?? row.supplier ?? "", row.due_date ?? row.due ?? row.created_at ?? "", money(row.outstanding_amount ?? row.remaining ?? row.outstanding ?? row.total), row.payment_status ?? row.status ?? ""]) }
+    return { ...report, kpis: [{ label: vi ? "Tổng phải trả" : "Total Payable", value: `${money(total)} ₫` }, { label: vi ? "Đơn mua mở" : "Open POs", value: fmt(rows.length) }], chartData: Object.entries(buckets).map(([label, value]) => ({ label, value: value / 1000000, color: "#ef4444" })), tableHeads: vi ? ["Đơn mua", "Nhà cung cấp", "Đến hạn", "Còn phải trả", "Trạng thái"] : ["PO", "Supplier", "Due", "Outstanding", "Status"], tableRows: rows.map(row => [row.ref ?? "", row.supplier_name ?? row.supplier ?? "", row.due_date ?? row.due ?? row.created_at ?? "", reportAmount(row.outstanding_amount ?? row.remaining ?? row.outstanding ?? row.total), row.payment_status ?? row.status ?? ""]) }
   }
   if (live) return {
     title: report?.title ?? key,
@@ -2624,7 +2670,8 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
 }
 
 function ReportDetailModal({ reportKey, onClose, lang, live, canExport }: { reportKey: string; onClose: () => void; lang: string; live?: LiveReportContext; canExport: boolean }) {
-  const data = buildReportData(reportKey, lang, live)
+  const data = useMemo(() => buildReportData(reportKey, lang, live), [reportKey, lang, live])
+  const paging = usePagination(data.tableRows, reportKey)
   const vi = lang === "vi"
   const chartRows = data.chartData.map(d => ({ name: d.label, [vi ? "Giá trị" : "Value"]: d.value, ...(d.value2 !== undefined ? { [vi ? "Giá trị 2" : "Value 2"]: d.value2 } : {}) }))
   const hasValue2 = data.chartData.some(d => d.value2 !== undefined)
@@ -2649,13 +2696,19 @@ function ReportDetailModal({ reportKey, onClose, lang, live, canExport }: { repo
             >
               <FileSpreadsheet size={12} /> Excel
             </button>}
+            {canExport && <button
+              onClick={() => printTable(data.title, data.tableHeads, data.tableRows.map(row => row.map(cell => typeof cell === "number" ? fmt(cell) : cell)))}
+              className="flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs text-blue-700 hover:bg-blue-50"
+            >
+              <Printer size={12} /> {vi ? "In / PDF" : "Print / PDF"}
+            </button>}
             <button onClick={onClose} className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"><X size={14} /></button>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto">
           {/* KPIs */}
-          <div className="grid grid-cols-4 gap-3 p-4 border-b" style={{ borderColor: "var(--border)" }}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 border-b" style={{ borderColor: "var(--border)" }}>
             {data.kpis.map(k => (
               <div key={k.label} className="bg-slate-50 rounded-xl p-3">
                 <div className="text-[10px] text-slate-400 mb-0.5">{k.label}</div>
@@ -2704,9 +2757,9 @@ function ReportDetailModal({ reportKey, onClose, lang, live, canExport }: { repo
           {data.tableHeads.length > 0 && (
             <div className="p-4">
               <div className="text-xs font-semibold text-slate-600 mb-2">{vi ? "Chi tiết" : "Details"}</div>
-              <div className="border rounded-xl overflow-hidden" style={{ borderColor: "var(--border)" }}>
+              <div ref={paging.ref} className="max-h-[38dvh] overflow-auto rounded-xl border" style={{ borderColor: "var(--border)" }}>
                 <table className="w-full text-xs border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10">
                     <tr className="bg-slate-50 border-b" style={{ borderColor: "var(--border)" }}>
                       {data.tableHeads.map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-slate-500 uppercase tracking-wider text-[10px] whitespace-nowrap">{h}</th>)}
                     </tr>
@@ -2714,16 +2767,17 @@ function ReportDetailModal({ reportKey, onClose, lang, live, canExport }: { repo
                   <tbody>
                     {data.tableRows.length === 0 ? (
                       <tr><td colSpan={data.tableHeads.length} className="px-3 py-8 text-center text-xs text-slate-400">{vi ? "Không có dữ liệu trong phạm vi đã chọn" : "No data for the selected filters"}</td></tr>
-                    ) : data.tableRows.map((row, i) => (
+                    ) : paging.rows.map((row, i) => (
                       <tr key={i} className="border-b last:border-0 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
                         {row.map((cell, j) => (
-                          <td key={j} className={`px-3 py-2 text-slate-700 ${j === 0 ? "mono text-blue-600 font-medium" : ""}`}>{cell}</td>
+                          <td key={j} className={`px-3 py-2 text-slate-700 ${j === 0 ? "mono text-blue-600 font-medium" : ""}`}>{typeof cell === "number" ? fmt(cell) : cell}</td>
                         ))}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              {paging.controls}
             </div>
           )}
         </div>
@@ -2783,11 +2837,17 @@ export function Reports() {
       const filteredBalanceSource = (balance.data ?? []).filter((row: any) => warehouseMatches(row) && productMatches(row))
       const documentFilters = { ...filters, productId: "" }
       const containsSelectedProduct = (row: any) => includesProduct(row, filters.productId)
-      const filteredPurchases = filterReportRows(purchases.data ?? [], documentFilters).filter(containsSelectedProduct)
+      const filteredPurchases = filterReportRows(purchases.data ?? [], documentFilters).filter(activeDocument).filter(containsSelectedProduct)
       const filteredReceipts = filterReportRows(receipts.data ?? [], documentFilters).filter(containsSelectedProduct)
       const filteredSalesOrders = filterReportRows(salesOrders.data ?? [], documentFilters).filter(containsSelectedProduct)
-      const filteredDeliveries = filterReportRows(deliveries.data ?? [], documentFilters).filter(containsSelectedProduct)
+      const filteredDeliveries = filterReportRows(deliveries.data ?? [], documentFilters)
+        .filter(activeDocument)
+        .filter(containsSelectedProduct)
+        .map(row => filters.productId
+          ? { ...row, items: row.items.filter((line: any) => line.product_id === filters.productId) }
+          : row)
       const filteredInvoices = filterReportRows(invoices.data ?? [], { ...filters, warehouseId: "", productId: "" })
+        .filter(invoiceScope(deliveries.data ?? [], salesOrders.data ?? [], filters))
       const filteredCashBook = filterReportRows(cashBook.data ?? [], { ...filters, warehouseId: "", productId: "", status: "" })
       const balanceLedgerRows = ledgerRows.filter((row: any) => !filters.to || formatDateKeyUtc7(row.created_at) <= filters.to)
       const derivedBalance = deriveLedgerBalance(balanceLedgerRows)
@@ -2842,13 +2902,13 @@ export function Reports() {
               ))}
             </div>
           </div>
-          {can("Reports", "export") && <button onClick={() => exportXlsx("reports-summary", [lang === "vi" ? "Báo cáo" : "Report", lang === "vi" ? "Giá trị" : "Value"], [
-            [lang === "vi" ? "Doanh thu" : "Revenue", liveMode ? liveReports.invoices.reduce((sum, row) => sum + Number(row.total ?? row.amount ?? 0), 0) : 0],
-            [lang === "vi" ? "Tồn kho" : "Inventory", liveMode ? liveReports.balance.reduce((sum, row) => sum + Number(row.value ?? 0), 0) : 0],
-            [lang === "vi" ? "Mua hàng" : "Purchases", liveMode ? liveReports.purchases.reduce((sum, row) => sum + Number(row.total ?? 0), 0) : 0],
-            [lang === "vi" ? "Số dư quỹ" : "Cash Balance", liveMode ? calculateCashBalance(liveReports.cashBook) : 0],
+          {can("Reports", "export") && <button disabled={loading || Boolean(loadError)} onClick={() => exportXlsx("reports-summary", [lang === "vi" ? "Báo cáo" : "Report", lang === "vi" ? "Giá trị" : "Value"], [
+            [lang === "vi" ? "Doanh thu" : "Revenue", liveMode ? liveReports.invoices.reduce((sum, row) => sum + Number(row.total ?? row.amount ?? 0), 0) : 405050000],
+            [lang === "vi" ? "Tồn kho" : "Inventory", liveMode ? liveReports.balance.reduce((sum, row) => sum + Number(row.value ?? 0), 0) : 8420000000],
+            [lang === "vi" ? "Mua hàng" : "Purchases", liveMode ? liveReports.purchases.reduce((sum, row) => sum + Number(row.total ?? 0), 0) : 3090000000],
+            [lang === "vi" ? "Số dư quỹ" : "Cash Balance", liveMode ? calculateCashBalance(liveReports.cashBook) : 185000000],
           ])} className="flex items-center gap-1.5 h-7 px-3 rounded-lg border text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
-            <Download size={12} /> {lang === "vi" ? "Xuất tất cả" : "Export All"}
+            <Download size={12} /> {lang === "vi" ? "Xuất tổng hợp" : "Export summary"}
           </button>}
         </div>
       </div>
@@ -2862,6 +2922,11 @@ export function Reports() {
         <button onClick={() => setFilters({ from: "", to: "", warehouseId: "", productId: "", status: "" })} className="h-8 px-3 rounded-lg border text-xs text-slate-600 hover:bg-slate-50">{lang === "vi" ? "Xóa lọc" : "Clear"}</button>
         {loading && <span role="status" aria-label={lang === "vi" ? "Đang tải dữ liệu" : "Loading live data"} className="h-4 w-4 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />}
         {loadError && <span className="text-[11px] text-red-600">{loadError}</span>}
+        {liveMode && (filters.productId || filters.warehouseId) && <p className="w-full text-xs leading-5 text-slate-600">
+          {lang === "vi"
+            ? "Hóa đơn và đơn mua tính toàn bộ giá trị chứng từ khớp bộ lọc. Lãi gộp chỉ tính dòng hàng đã chọn. Sổ quỹ lọc theo ngày."
+            : "Invoices and purchases use full matching document totals. Gross profit uses matching lines only. The cash book follows the date range."}
+        </p>}
       </div>
 
       {/* Summary KPI Cards */}
@@ -2895,6 +2960,7 @@ export function Reports() {
               {cat.reports.map((r, i) => (
                 <button
                   key={r}
+                  disabled={loading || Boolean(loadError)}
                   onClick={() => setActiveReport(cat.reportKeys[i])}
                   className="w-full flex items-center justify-between h-8 px-2.5 rounded-lg text-xs text-slate-700 hover:bg-slate-50 transition-colors text-left group"
                 >
@@ -2907,7 +2973,7 @@ export function Reports() {
         ))}
       </div>
 
-      {activeReport && (
+      {activeReport && !loading && !loadError && (
         <ReportDetailModal reportKey={activeReport} onClose={() => setActiveReport(null)} lang={lang} live={liveMode ? liveReports : undefined} canExport={can("Reports", "export")} />
       )}
     </div>
@@ -3334,6 +3400,8 @@ export function DeliveryNotes() {
     setError(firstError ? firstError.message ?? String(firstError) : "")
   }
   useEffect(() => { void reload() }, [isDemo, profile?.org_id])
+  const deliveriesPage = usePagination(data, profile?.org_id ?? "")
+  const returnsPage = usePagination(returns, profile?.org_id ?? "")
   const reverseDelivery = async (ref: string) => {
     const result = await reverseDeliveryNote(ref, { isDemo, orgId: profile?.org_id })
     if (result.error) showAppToast(result.error.message ?? String(result.error)); else await reload()
@@ -3348,21 +3416,27 @@ export function DeliveryNotes() {
       {error && <div className="border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700">{error}</div>}
       <div className="flex-1 overflow-auto">
         <div className="border-b bg-slate-50 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{lang === "vi" ? "Phiếu giao hàng" : "Delivery notes"}</div>
-        <table className="w-full min-w-[900px] border-collapse text-xs">
-          <thead><tr className="border-b bg-slate-50">{(lang === "vi" ? ["Ngày", "Số phiếu giao", "Số báo giá/đơn bán", "Khách hàng", "Trạng thái", "Hóa đơn", ""] : ["DATE", "DELIVERY NOTE", "QUOTATION/ORDER", "CUSTOMER", "STATUS", "INVOICE", ""]).map(head => <th key={head} className="px-4 py-2.5 text-left text-[10px] font-semibold text-slate-500">{head}</th>)}</tr></thead>
-          <tbody>
-            {data.map(row => <tr key={row.ref} className="border-b hover:bg-slate-50/60"><td className="px-4 py-2.5">{row.date}</td><td className="px-4 py-2.5 font-medium">{row.doc_no}</td><td className="px-4 py-2.5">{row.so_no}</td><td className="px-4 py-2.5">{row.customer}</td><td className="px-4 py-2.5"><StatusBadge status={row.status} /></td><td className="px-4 py-2.5 text-blue-600">{row.invoice_ref ?? "-"}</td><td className="flex gap-1 px-4 py-2.5">{can("Sales", "approve") && <button disabled={row.status === "Reversed"} onClick={() => void reverseDelivery(row.ref)} className="h-7 rounded border px-2 text-[10px] disabled:opacity-40">{lang === "vi" ? "Đảo" : "Reverse"}</button>}{can("Sales", "create") && <button disabled={row.status === "Reversed"} onClick={() => setReturnDeliveryRef(row.ref)} className="h-7 rounded border px-2 text-[10px] disabled:opacity-40">{lang === "vi" ? "Trả" : "Return"}</button>}</td></tr>)}
-            {!data.length && <tr><td colSpan={7} className="py-12 text-center text-slate-400">{lang === "vi" ? "Chưa có phiếu giao" : "No delivery notes"}</td></tr>}
-          </tbody>
-        </table>
+        <div ref={deliveriesPage.ref} className="max-h-[42dvh] overflow-auto">
+          <table className="w-full min-w-[900px] border-collapse text-xs">
+            <thead className="sticky top-0 z-10"><tr className="border-b bg-slate-50">{(lang === "vi" ? ["Ngày", "Số phiếu giao", "Số báo giá/đơn bán", "Khách hàng", "Trạng thái", "Hóa đơn", ""] : ["DATE", "DELIVERY NOTE", "QUOTATION/ORDER", "CUSTOMER", "STATUS", "INVOICE", ""]).map(head => <th key={head} className="px-4 py-2.5 text-left text-[10px] font-semibold text-slate-500">{head}</th>)}</tr></thead>
+            <tbody>
+              {deliveriesPage.rows.map(row => <tr key={row.ref} className="border-b hover:bg-slate-50/60"><td className="px-4 py-2.5">{row.date}</td><td className="px-4 py-2.5 font-medium">{row.doc_no}</td><td className="px-4 py-2.5">{row.so_no}</td><td className="px-4 py-2.5">{row.customer}</td><td className="px-4 py-2.5"><StatusBadge status={row.status} /></td><td className="px-4 py-2.5 text-blue-600">{row.invoice_ref ?? "-"}</td><td className="flex gap-1 px-4 py-2.5">{can("Sales", "approve") && <button disabled={row.status === "Reversed"} onClick={() => void reverseDelivery(row.ref)} className="h-7 rounded border px-2 text-[10px] disabled:opacity-40">{lang === "vi" ? "Đảo" : "Reverse"}</button>}{can("Sales", "create") && <button disabled={row.status === "Reversed"} onClick={() => setReturnDeliveryRef(row.ref)} className="h-7 rounded border px-2 text-[10px] disabled:opacity-40">{lang === "vi" ? "Trả" : "Return"}</button>}</td></tr>)}
+              {!data.length && <tr><td colSpan={7} className="py-12 text-center text-slate-400">{lang === "vi" ? "Chưa có phiếu giao" : "No delivery notes"}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {deliveriesPage.controls}
         <div className="border-y bg-slate-50 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{lang === "vi" ? "Phiếu khách trả hàng" : "Sales returns"}</div>
-        <table className="w-full min-w-[900px] border-collapse text-xs">
-          <thead><tr className="border-b bg-slate-50">{["DATE", "DOC_NO", "DELIVERY", "CUSTOMER", "QTY", "STATUS", ""].map(head => <th key={head} className="px-4 py-2.5 text-left text-[10px] font-semibold text-slate-500">{head}</th>)}</tr></thead>
-          <tbody>
-            {returns.map(row => <tr key={row.ref} className="border-b hover:bg-slate-50/60"><td className="px-4 py-2.5">{row.created_at ? formatDateTimeUtc7(row.created_at) : ""}</td><td className="px-4 py-2.5 font-medium text-blue-600">{row.ref}</td><td className="px-4 py-2.5">{row.delivery_ref}</td><td className="px-4 py-2.5">{row.customer_name}</td><td className="px-4 py-2.5 mono">{(row.items ?? []).reduce((sum: number, item: any) => sum + Number(item.qty ?? 0), 0)}</td><td className="px-4 py-2.5"><StatusBadge status={row.status} /></td><td className="px-4 py-2.5">{can("Sales", "approve") && row.status !== "Reversed" && <button onClick={() => void reverseReturn(row.ref)} className="h-7 rounded border px-2 text-[10px]">{lang === "vi" ? "Đảo phiếu" : "Reverse"}</button>}</td></tr>)}
-            {!returns.length && <tr><td colSpan={7} className="py-12 text-center text-slate-400">{lang === "vi" ? "Chưa có phiếu trả hàng" : "No sales returns"}</td></tr>}
-          </tbody>
-        </table>
+        <div ref={returnsPage.ref} className="max-h-[42dvh] overflow-auto">
+          <table className="w-full min-w-[900px] border-collapse text-xs">
+            <thead className="sticky top-0 z-10"><tr className="border-b bg-slate-50">{["DATE", "DOC_NO", "DELIVERY", "CUSTOMER", "QTY", "STATUS", ""].map(head => <th key={head} className="px-4 py-2.5 text-left text-[10px] font-semibold text-slate-500">{head}</th>)}</tr></thead>
+            <tbody>
+              {returnsPage.rows.map(row => <tr key={row.ref} className="border-b hover:bg-slate-50/60"><td className="px-4 py-2.5">{row.created_at ? formatDateTimeUtc7(row.created_at) : ""}</td><td className="px-4 py-2.5 font-medium text-blue-600">{row.ref}</td><td className="px-4 py-2.5">{row.delivery_ref}</td><td className="px-4 py-2.5">{row.customer_name}</td><td className="px-4 py-2.5 mono">{(row.items ?? []).reduce((sum: number, item: any) => sum + Number(item.qty ?? 0), 0)}</td><td className="px-4 py-2.5"><StatusBadge status={row.status} /></td><td className="px-4 py-2.5">{can("Sales", "approve") && row.status !== "Reversed" && <button onClick={() => void reverseReturn(row.ref)} className="h-7 rounded border px-2 text-[10px]">{lang === "vi" ? "Đảo phiếu" : "Reverse"}</button>}</td></tr>)}
+              {!returns.length && <tr><td colSpan={7} className="py-12 text-center text-slate-400">{lang === "vi" ? "Chưa có phiếu trả hàng" : "No sales returns"}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {returnsPage.controls}
       </div>
       {showCreate && <SalesDocumentModal kind="delivery" salesOrders={salesOrders} deliveries={data} quotations={quotations} onClose={() => setShowCreate(false)} onSaved={reload} />}
       {returnDeliveryRef && <SalesDocumentModal kind="return" salesOrders={salesOrders} deliveries={data} initialDeliveryRef={returnDeliveryRef} onClose={() => setReturnDeliveryRef(null)} onSaved={reload} />}
@@ -3385,19 +3459,23 @@ export function Invoices() {
   const heads = lang === "vi"
     ? ["Số HĐ", "Đơn bán", "Khách hàng", "Tiền hàng", "Thuế", "Tổng TT", "Trạng thái", "Ngày HĐ", ""]
     : ["Invoice #", "SO", "Customer", "Amount", "Tax", "Total", "Status", "Date", ""]
-  const totalRevenue = invoices.reduce((sum, row) => sum + Number(row.total ?? 0), 0)
-  const totalPaid = invoices.reduce((sum, row) => sum + Number(row.paid_amount ?? 0), 0)
-  const totalOutstanding = invoices.reduce((sum, row) => sum + Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))), 0)
-  const totalOverdue = invoices.filter(row => row.status === "Overdue").reduce((sum, row) => sum + Number(row.outstanding_amount ?? 0), 0)
+  const postedInvoices = invoices.filter(activeDocument)
+  const totalRevenue = postedInvoices.reduce((sum, row) => sum + Number(row.total ?? 0), 0)
+  const totalPaid = postedInvoices.reduce((sum, row) => sum + Number(row.paid_amount ?? 0), 0)
+  const totalOutstanding = postedInvoices.reduce((sum, row) => sum + Number(row.outstanding_amount ?? Math.max(0, Number(row.total ?? 0) - Number(row.paid_amount ?? 0))), 0)
+  const totalOverdue = postedInvoices.filter(row => row.status === "Overdue").reduce((sum, row) => sum + Number(row.outstanding_amount ?? 0), 0)
   const filteredInvoices = invoices.filter(row => !search || [row.id, row.so, row.customer, row.delivery_ref]
     .some(value => String(value ?? "").toLowerCase().includes(search.toLowerCase())))
+  const paging = usePagination(filteredInvoices, search)
+  const exportRows = () => filteredInvoices.map(inv => [inv.id, inv.so, inv.customer, inv.amount, inv.tax, inv.total, inv.status, inv.date])
   return (
     <div className="flex flex-col h-full">
       <Toolbar
         search={search}
         onSearch={setSearch}
         onRefresh={() => void reload()}
-        onPrint={can("Sales", "export") ? () => printTable("invoices", heads.slice(0, -1), invoices.map(inv => [inv.id, inv.so, inv.customer, inv.amount, inv.tax, inv.total, inv.status, inv.date])) : undefined}
+        onExportXlsx={can("Sales", "export") ? () => exportXlsx("invoices", heads.slice(0, -1), exportRows()) : undefined}
+        onPrint={can("Sales", "export") ? () => printTable("invoices", heads.slice(0, -1), exportRows()) : undefined}
       />
       {error && <div className="border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700">{error}</div>}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-3 py-3 bg-white border-b flex-shrink-0" style={{ borderColor: "var(--border)" }}>
@@ -3413,7 +3491,7 @@ export function Invoices() {
           </div>
         ))}
       </div>
-      <div className="flex-1 overflow-auto">
+      <div ref={paging.ref} className="flex-1 overflow-auto">
         <table className="w-full text-xs border-collapse min-w-[950px]">
           <thead className="sticky top-0 z-10">
             <tr className="bg-slate-50 border-b" style={{ borderColor: "var(--border)" }}>
@@ -3421,7 +3499,7 @@ export function Invoices() {
             </tr>
           </thead>
           <tbody>
-            {filteredInvoices.map(inv => (
+            {paging.rows.map(inv => (
               <tr key={inv.id} className="border-b hover:bg-slate-50/60 cursor-pointer group" style={{ borderColor: "var(--border)" }}>
                 <td className="px-4 py-2.5 mono text-blue-600 font-semibold">{inv.id}</td>
                 <td className="px-4 py-2.5 mono text-slate-500">{inv.so}</td>
@@ -3438,7 +3516,7 @@ export function Invoices() {
           </tbody>
         </table>
       </div>
-      <Pager count={invoices.length} total={invoices.length} label={lang === "vi" ? "hóa đơn" : "invoices"} />
+      {paging.controls}
     </div>
   )
 }

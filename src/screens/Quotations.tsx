@@ -1,3 +1,4 @@
+import { usePagination } from "../components/Pagination"
 import { displayLabel } from "../lib/displayLabel"
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { Plus, Download, Check, X, FileText, Save, Info, Edit, Trash2, Send, Ban, PackageCheck, Truck, ExternalLink, Star, RefreshCw, Eye } from "lucide-react"
@@ -1485,6 +1486,7 @@ export default function Quotations() {
     quotation.customer_name,
     quotation.project,
   ].some(value => String(value ?? "").toLocaleLowerCase("vi").includes(normalizedSearch))), [data, normalizedSearch])
+  const paging = usePagination(filteredData, normalizedSearch)
 
   const heads = vi
     ? ["Số báo giá", "Khách hàng", "Ngày lập", "Hiệu lực đến", "Tổng tiền", "Trạng thái"]
@@ -1619,7 +1621,7 @@ export default function Quotations() {
         onExportXlsx={can("Sales", "export") ? exportData : undefined}
       />
 
-      <div className="flex-1 overflow-auto p-5">
+      <div ref={paging.ref} className="flex-1 overflow-auto p-5">
         <table className="w-full text-left border-collapse min-w-[900px]">
           <thead>
             <tr>
@@ -1630,7 +1632,7 @@ export default function Quotations() {
             </tr>
           </thead>
           <tbody>
-            {filteredData.map(q => (
+            {paging.rows.map(q => (
               <tr key={q.id} className="group hover:bg-slate-50 transition-colors border-b" style={{ borderColor: "var(--border)" }}>
                 <td className="py-3 text-sm font-medium text-blue-600 cursor-pointer" onClick={() => setViewingItem(q)}><span className="hover:underline">{q.quotation_number || (vi ? "Chưa cấp số" : "Number pending")}</span>{q.source === "dataDemo" && <span className="ml-2 rounded-full bg-violet-100 px-1.5 py-0.5 text-[9px] font-bold text-violet-700">DEMO</span>}</td>
                 <td className="py-3 text-sm text-slate-700">{q.customer_name}</td>
@@ -1693,10 +1695,7 @@ export default function Quotations() {
         </table>
       </div>
 
-      <div className="flex items-center justify-between px-5 py-2.5 bg-white border-t flex-shrink-0 text-xs text-slate-500" style={{ borderColor: "var(--border)" }}>
-        <span>{vi ? "Đang hiển thị" : "Showing"} {filteredData.length}/{data.length} {vi ? "báo giá" : "quotations"}</span>
-        <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px]">1 / 1</span>
-      </div>
+      {paging.controls}
 
       {showCreate && <QuotationForm canExport={can("Sales", "export")} onClose={() => setShowCreate(false)} vi={vi} mode="create" onSave={handleSave} onLoadLookup={loadLookupPage} onLookupProducts={lookupProductsForCategory} onLoadReference={loadQuotationReference} onLoadReferencePage={loadQuotationReferencePage} />}
       {editingItem && <QuotationForm canExport={can("Sales", "export")} onClose={() => setEditingItem(null)} vi={vi} mode="edit" initialData={editingItem} onSave={handleSave} onLoadLookup={loadLookupPage} onLookupProducts={lookupProductsForCategory} onLoadReference={loadQuotationReference} onLoadReferencePage={loadQuotationReferencePage} />}

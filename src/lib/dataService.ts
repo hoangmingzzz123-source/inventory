@@ -584,6 +584,25 @@ export async function fetchMasterDataPage(
   } satisfies MasterDataPage, error: null }
 }
 
+// The RPC caps each response at 100. Never save a partial or overlapping export.
+export async function fetchAllMasterRows(
+  entity: MasterDataEntity,
+  options: Omit<Parameters<typeof fetchMasterDataPage>[1], "offset" | "limit">,
+) {
+  const seen = new Set<string>()
+  return allPages<Record<string, any>>(async offset => {
+    const { data, error } = await fetchMasterDataPage(entity, { ...options, offset, limit: 100 })
+    if (error) throw error
+    if (!data || data.offset !== offset) throw new Error("Incomplete data. Please refresh.")
+    for (const row of data.items) {
+      const key = String(row.id ?? row.code ?? row.sku)
+      if (seen.has(key)) throw new Error("Data changed while loading. Please refresh.")
+      seen.add(key)
+    }
+    return { data: data.items, count: data.total, error: null }
+  })
+}
+
 export async function fetchDemoScenarios({ isDemo, orgId }: Ctx) {
   if (isDemo || !orgId) return { data: [] as DemoScenario[], error: new Error("Authentication is required") }
   const { data, error } = await (supabase as any).rpc("get_demo_scenarios")
@@ -1084,7 +1103,7 @@ export async function fetchDeliveryNotes({ isDemo, orgId }: Ctx) {
     ;(groups[item.delivery_id] ??= []).push(item)
     return groups
   }, {} as Record<string, any[]>)
-  return { data: deliveries.map(row => ({ ...row, items: itemsByDelivery[row.id] ?? [] })), error }
+  return { data: deliveries.map(row => ({ ...row, items: itemsByDelivery[row.id] ?? [] })), error: error ?? itemResult.error }
 }
 
 export async function deliverSalesOrder(payload: Record<string, any>, { isDemo, orgId }: Ctx) {
