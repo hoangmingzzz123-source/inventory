@@ -1,5 +1,5 @@
 export const demoFeatureEnabled =
-  String(import.meta.env.VITE_DEMO_FEATURE_ENABLED ?? "true").toLowerCase() !== "false"
+  String(import.meta.env.VITE_DEMO_FEATURE_ENABLED ?? "false").toLowerCase() !== "false"
 
 export const DEMO_VISIBILITY_EVENT = "warehouseos:demo-visibility"
 

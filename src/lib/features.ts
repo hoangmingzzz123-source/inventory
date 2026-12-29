@@ -43,7 +43,7 @@ export const screenFeatures: Readonly<Record<string, boolean>> = {
   "audit-logs": true,
   settings: true,
   notifications: true,
-  "system-demo": envFlag(import.meta.env.VITE_DEMO_FEATURE_ENABLED, true),
+  "system-demo": envFlag(import.meta.env.VITE_DEMO_FEATURE_ENABLED, false),
 }
 
 export function isScreenFeatureEnabled(screen: string) {
