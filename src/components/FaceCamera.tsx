@@ -1,19 +1,26 @@
 import { useEffect, useRef, useState } from "react"
 import { ScanFace, VideoOff } from "lucide-react"
 import type { Direction } from "../lib/faceApproval"
-import { capture } from "../lib/faceCapture"
+import type { FaceScan } from "../lib/facePolicy"
+import { capture, type Feedback } from "../lib/faceCapture"
 
 export default function FaceCamera({
   direction,
+  enroll = false,
   onSamples,
   onUnavailable,
 }: {
   direction: Direction
-  onSamples: (samples: number[][]) => Promise<void>
+  enroll?: boolean
+  onSamples: (scan: FaceScan) => Promise<void>
   onUnavailable?: () => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
-  const [hint, setHint] = useState("Đang mở camera…")
+  const [hint, setHint] = useState<Feedback>({
+    text: "Đang mở camera…",
+    phase: "Chuẩn bị",
+    progress: 0,
+  })
   const [error, setError] = useState("")
   const [retry, setRetry] = useState(0)
   const callbacks = useRef({ onSamples, onUnavailable })
@@ -27,18 +34,22 @@ export default function FaceCamera({
       stream?.getTracks().forEach((track) => track.stop())
       player.srcObject = null
     }
+    let opening = true
     const pause = () => {
-      if (!document.hidden || !stream) return
+      if (!document.hidden || signal.aborted || (!stream && !opening)) return
       controller.abort()
       stop()
       setError("Camera đã dừng khi rời trang.")
     }
     document.addEventListener("visibilitychange", pause)
     async function scan() {
-      setHint("Đang mở camera…")
+      setHint({ text: "Đang mở camera…", phase: "Chuẩn bị", progress: 0 })
       setError("")
-      let opening = true
       try {
+        if (document.hidden) {
+          pause()
+          return
+        }
         if (!navigator.mediaDevices?.getUserMedia)
           throw new Error("Cần trình duyệt hỗ trợ camera và HTTPS.")
         stream = await navigator.mediaDevices.getUserMedia({
@@ -52,15 +63,22 @@ export default function FaceCamera({
         player.srcObject = stream
         await player.play()
         opening = false
-        const samples = await capture(player, direction, signal, setHint)
+        const samples = await capture(
+          player,
+          direction,
+          enroll,
+          signal,
+          setHint,
+        )
         if (signal.aborted) return
         stop()
         stream = undefined
-        setHint("Đang kiểm tra…")
+        setHint({ text: "Đang kiểm tra…", phase: "Đối chiếu", progress: 1 })
         await callbacks.current.onSamples(samples)
       } catch (e: any) {
         if (signal.aborted) return
         stop()
+        stream = undefined
         if (opening && callbacks.current.onUnavailable) {
           callbacks.current.onUnavailable()
           return
@@ -78,7 +96,7 @@ export default function FaceCamera({
       stop()
       document.removeEventListener("visibilitychange", pause)
     }
-  }, [direction, retry])
+  }, [direction, enroll, retry])
   return (
     <div className="space-y-3">
       <div className="relative mx-auto aspect-[4/3] max-h-72 overflow-hidden rounded-2xl bg-slate-950">
@@ -91,6 +109,27 @@ export default function FaceCamera({
         />
         <div className="pointer-events-none absolute inset-y-[7%] left-1/2 aspect-[4/5] -translate-x-1/2 rounded-[50%] border-2 border-teal-300/80 shadow-[0_0_0_120px_#02061766]" />
       </div>
+      {!error && (
+        <div className="space-y-1.5">
+          <div className="flex justify-between text-xs font-semibold text-slate-600">
+            <span>{hint.phase}</span>
+            <span className="tabular-nums">
+              {Math.round(hint.progress * 100)}%
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={hint.phase}
+            aria-valuenow={Math.round(hint.progress * 100)}
+            className="h-1.5 overflow-hidden rounded-full bg-slate-100"
+          >
+            <div
+              className="h-full rounded-full bg-teal-500 motion-safe:transition-all"
+              style={{ width: hint.progress * 100 + "%" }}
+            />
+          </div>
+        </div>
+      )}
       <div
         role="status"
         className="flex items-center justify-center gap-2 text-center text-sm font-semibold"
@@ -100,7 +139,7 @@ export default function FaceCamera({
         ) : (
           <ScanFace className="text-teal-600" size={20} />
         )}
-        {error || hint}
+        {error || hint.text}
       </div>
       {error && (
         <button

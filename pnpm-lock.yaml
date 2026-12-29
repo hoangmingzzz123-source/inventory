@@ -71,6 +71,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.0.0
         version: 6.0.1(vite@8.4.6(@types/node@22.19.17)(jiti@2.6.1))
+      '@vladmandic/human':
+        specifier: 3.3.6
+        version: 3.3.6
       oxfmt:
         specifier: ^0.2.0
         version: 0.2.0
@@ -480,6 +483,10 @@ packages:
 
   '@vladmandic/face-api@1.7.15':
     resolution: {integrity: sha512-WDMmK3CfNLo8jylWqMoQgf4nIst3M0fzx1dnac96wv/dvMTN4DxC/Pq1DGtduDk1lktCamQ3MIDXFnvrdHTXDw==}
+    engines: {node: '>=14.0.0'}
+
+  '@vladmandic/human@3.3.6':
+    resolution: {integrity: sha512-Nr5mPfq1gQ+uKeXY5uM3Fj8UxvF5CEh2s6txM5wRThqaW0mF9huooOuZSrT8hhGho0hGaXLFdAwfD/2+teCv6A==}
     engines: {node: '>=14.0.0'}
 
   archiver-utils@2.1.0:
@@ -1509,6 +1516,8 @@ snapshots:
       vite: 8.4.6(@types/node@22.19.17)(jiti@2.6.1)
 
   '@vladmandic/face-api@1.7.15': {}
+
+  '@vladmandic/human@3.3.6': {}
 
   archiver-utils@2.1.0:
     dependencies:

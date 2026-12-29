@@ -1,3 +1,4 @@
+import type { FaceScan } from "../lib/facePolicy"
 import { useEffect, useState } from "react"
 import {
   Camera,
@@ -20,14 +21,21 @@ type Entry = {
   requester: string
   purpose: keyof typeof actions
   channel: string
+  method: keyof typeof methods | null
   result: keyof typeof outcomes
   occurred_at: string
 }
 const actions = { ...purposes, enroll: "Đăng ký", revoke: "Thu hồi" }
+const methods = {
+  passive: "Nhìn thẳng",
+  challenge: "Kiểm tra bổ sung",
+  enroll: "Đa góc",
+  blocked: "Chưa đạt kiểm tra",
+}
 const outcomes = {
   requested: "Đã yêu cầu",
   matched: "Đã khớp",
-  failed: "Không khớp",
+  failed: "Không đạt",
   approved: "Đã cho phép",
   expired: "Hết hạn",
   cancelled: "Đã hủy",
@@ -67,14 +75,14 @@ export default function FaceAdmin() {
     }
   }, [history])
 
-  async function enroll(samples: number[][]) {
+  async function enroll(scan: FaceScan) {
     setSaving(true)
     try {
-      const vector = samples[0].map((value, i) => (value + samples[2][i]) / 2)
       await rpc("face_enroll", {
         p_name: name.trim(),
         p_title: title.trim(),
-        p_embedding: vector,
+        p_samples: scan.samples,
+        p_checks: scan.checks,
         p_consent: consent,
       })
       setDirection(undefined)
@@ -140,7 +148,7 @@ export default function FaceAdmin() {
               <p className="text-sm">
                 {name} · {title}
               </p>
-              <FaceCamera direction={direction} onSamples={enroll} />
+              <FaceCamera enroll direction={direction} onSamples={enroll} />
               <button
                 disabled={saving}
                 onClick={() => setDirection(undefined)}
@@ -192,8 +200,10 @@ export default function FaceAdmin() {
               </button>
               <p className="text-xs leading-5 text-slate-500">
                 Dùng thiết bị có camera đã đăng nhập Admin. Chỉ thử với người tự
-                nguyện. Kiểm tra chuyển động cơ bản chưa đủ để chống giả mạo
-                nâng cao.
+                nguyện. Đăng ký một lần bằng cách nhìn thẳng, nghiêng đầu lần
+                lượt sang hai bên rồi nhìn thẳng lại. Khi xác thực, chỉ nghiêng
+                đầu nếu được yêu cầu. Kiểm tra chống giả mạo đang trong giai
+                đoạn thử nghiệm.
               </p>
             </>
           )}
@@ -245,7 +255,7 @@ export default function FaceAdmin() {
                   "Tài khoản yêu cầu",
                   "Nhân viên được chọn",
                   "Mục đích",
-                  "Thiết bị",
+                  "Thiết bị và cách quét",
                   "Kết quả",
                 ].map((h) => (
                   <th key={h} className="p-3">
@@ -273,6 +283,9 @@ export default function FaceAdmin() {
                       : e.channel === "camera"
                         ? "Camera"
                         : "—"}
+                    {e.method && (
+                      <div className="text-slate-500">{methods[e.method]}</div>
+                    )}
                   </td>
                   <td className="p-3">
                     <span

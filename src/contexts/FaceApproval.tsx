@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Camera, QrCode, ShieldCheck, X } from "lucide-react"
 import { QRCodeSVG } from "qrcode.react"
 import FaceCamera from "../components/FaceCamera"
-import { finish, phoneUrl, purposes, rpc, startApproval, type Approval, type Channel, type RequestInfo, type Staff } from "../lib/faceApproval"
+import { matchFace, finish, phoneUrl, purposes, rpc, startApproval, type Approval, type Channel, type RequestInfo, type Staff } from "../lib/faceApproval"
 import { useAuth } from "./AuthContext"
 import { showAppToast } from "../lib/appEvents"
 
@@ -118,7 +118,7 @@ function ApprovalDialog({ task, close }: { task: Task; close: (result: Result) =
         if (state === "approved") { settle("approved"); return }
         pending.current = undefined
         setRequest(undefined)
-        setError(state === "failed" ? "Khuôn mặt không khớp. Vui lòng kiểm tra nhân viên." : "Yêu cầu đã hết hạn hoặc bị hủy.")
+        setError(state === "failed" ? "Chưa xác minh được khuôn mặt. Kiểm tra người đã chọn và ánh sáng rồi thử lại." : "Yêu cầu đã hết hạn hoặc bị hủy.")
       } catch (e: any) {
         if (disposed || pending.current !== current) return
         setError(e.message)
@@ -146,7 +146,7 @@ function ApprovalDialog({ task, close }: { task: Task; close: (result: Result) =
           {task.staff.map(s=><option key={s.id} value={s.id}>{s.name} · {s.title}</option>)}
         </select>
       </label>
-      <p className="text-xs leading-5 text-slate-500">Chỉ tiếp tục khi đồng ý đối chiếu khuôn mặt cho thao tác này. Ảnh không được lưu. Hệ thống ghi nhật ký xác thực.</p>
+      <p className="text-xs leading-5 text-slate-500">Chỉ tiếp tục khi đồng ý đối chiếu khuôn mặt cho thao tác này. Nhìn thẳng vào camera. Chỉ nghiêng đầu khi có hướng dẫn. Hệ thống ghi nhật ký xác thực và không lưu ảnh.</p>
       {enabled && <button className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white disabled:opacity-50" disabled={!staff || working} onClick={() => void begin("camera")}><Camera size={17}/> Dùng camera thiết bị</button>}
       <button className="flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 py-3 text-sm font-semibold text-blue-700 disabled:opacity-50" disabled={!staff || working} onClick={() => void begin("qr")}><QrCode size={17}/> Quét QR bằng điện thoại</button>
     </div> : <>
@@ -155,8 +155,8 @@ function ApprovalDialog({ task, close }: { task: Task; close: (result: Result) =
         <QRCodeSVG className="mx-auto rounded-xl bg-white" size={232} level="M" marginSize={4} value={phoneUrl(request.phone)}/>
         <p className="mt-2 text-sm font-semibold">Đang chờ điện thoại xác thực…</p>
         <p className="mt-1 text-xs leading-5 text-slate-500">Dùng camera điện thoại quét mã. Không cần đăng nhập. Giữ cửa sổ này mở và không chia sẻ mã.</p>
-      </div> : <FaceCamera direction={request.direction} onUnavailable={() => void begin("qr")} onSamples={async samples => {
-        await rpc("face_match",{ p_phone:request.phone, p_samples:samples })
+      </div> : <FaceCamera direction={request.direction} onUnavailable={() => void begin("qr")} onSamples={async scan => {
+        await matchFace(request.phone, scan)
       }}/>}
       {(enabled || request.channel === "camera") && <button disabled={working} className="mt-3 w-full rounded-xl border border-slate-200 p-2.5 text-sm font-medium" onClick={() => void begin(request.channel === "qr" ? "camera" : "qr")}>{request.channel === "qr" ? "Dùng camera thiết bị" : "Chuyển sang mã QR"}</button>}
     </>}

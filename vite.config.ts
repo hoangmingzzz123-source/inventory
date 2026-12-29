@@ -4,13 +4,18 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 
-// Ship only the three demo models. Their manifests require stable filenames.
+// Ship only the models used by the camera. Their manifests require stable filenames.
 function faceAssets(): Plugin {
   const root = path.resolve(import.meta.dirname, 'node_modules/@vladmandic/face-api')
   const files = new Map<string,string>()
   for (const model of ['tiny_face_detector_model','face_landmark_68_model','face_recognition_model']) {
     for (const ext of ['-weights_manifest.json','.bin']) files.set('face-models/'+model+ext, path.join(root,'model',model+ext))
   }
+  const human = path.resolve(import.meta.dirname, 'node_modules/@vladmandic/human')
+  for (const model of ['antispoof','liveness']) {
+    for (const ext of ['.json','.bin']) files.set('face-models/'+model+ext, path.join(human,'models',model+ext))
+  }
+  files.set('face-models/HUMAN-LICENSE.txt',path.join(human,'LICENSE'))
   files.set('face-models/LICENSE.txt',path.join(root,'LICENSE'))
   return {
     name: 'local-face-models',

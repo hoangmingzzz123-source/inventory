@@ -1,3 +1,4 @@
+import type { FaceScan } from "./facePolicy"
 import { supabase } from "./supabase"
 
 export const purposes = {
@@ -35,6 +36,12 @@ export async function startApproval(info: RequestInfo, staff: string, channel: C
 export function finish(info: RequestInfo, request: Approval, cancel = false) {
   return rpc<string>("face_finish", { p_id: request.id, p_browser: request.browser,
     p_purpose: info.purpose, p_payload: info.payload, p_cancel: cancel })
+}
+
+export function matchFace(token: string, scan: FaceScan) {
+  return rpc<boolean>("face_match", {
+    p_phone: token, p_samples: scan.samples, p_checks: scan.checks,
+  })
 }
 
 export function phoneUrl(token: string) {

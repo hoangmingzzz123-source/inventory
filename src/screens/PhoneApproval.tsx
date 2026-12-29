@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { ShieldCheck, Smartphone } from "lucide-react"
 import FaceCamera from "../components/FaceCamera"
-import { rpc, purposes, type Prompt } from "../lib/faceApproval"
+import { matchFace, rpc, purposes, type Prompt } from "../lib/faceApproval"
 
 export default function PhoneApproval() {
   const [token] = useState(() => location.hash.slice(1))
@@ -65,16 +65,13 @@ export default function PhoneApproval() {
         ) : started ? (
           <FaceCamera
             direction={prompt.direction}
-            onSamples={async (samples) => {
-              const ok = await rpc<boolean>("face_match", {
-                p_phone: token,
-                p_samples: samples,
-              })
+            onSamples={async (scan) => {
+              const ok = await matchFace(token, scan)
               setSuccess(ok)
               setResult(
                 ok
                   ? "Đã đối chiếu thành công. Quay lại máy tính để kiểm tra thao tác."
-                  : "Không khớp hoặc mã đã hết hạn. Hãy tạo yêu cầu mới.",
+                  : "Chưa xác minh được khuôn mặt hoặc mã đã hết hạn. Hãy tạo yêu cầu mới.",
               )
             }}
           />
@@ -83,7 +80,7 @@ export default function PhoneApproval() {
             <p className="text-sm leading-6">
               Chỉ đồng ý nếu chính bạn yêu cầu thao tác trên. Mẫu khuôn mặt sẽ
               được đối chiếu một lần và ghi nhận kết quả. Không lưu ảnh hoặc
-              video.
+              video. Nhìn thẳng vào camera và chỉ nghiêng đầu khi có hướng dẫn.
             </p>
             <button
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 font-semibold text-white"

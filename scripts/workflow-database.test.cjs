@@ -306,6 +306,28 @@ test("reset with fresh test MFA is scoped to the selected organization", async (
   )
 })
 
+// Small distinct synthetic embeddings, no photos or real staff data.
+const faceFrames = (vector, n) =>
+  Array.from({ length: n }, (_, i) =>
+    vector.map((x, j) => (j === 0 ? x + i * 0.001 : x)),
+  )
+const frontChecks = (live = 0.9) =>
+  Array.from({ length: 5 }, () => [0.9, live, 0])
+const enrollmentChecks = [
+  ...frontChecks(),
+  [0.9, 0.9, 17],
+  [0.9, 0.9, -17],
+  [0.9, 0.9, 0],
+]
+const enrollScan = (vector, consent = true, checks = enrollmentChecks) =>
+  run("select face_enroll('Demo','Tester',$1,$2,$3)", [
+    faceFrames(vector, 8),
+    checks,
+    consent,
+  ])
+const submitScan = (key, samples, checks = frontChecks()) =>
+  run("select face_match($1,$2,$3)", [key, samples, checks])
+
 test("face demo binds one anonymous match to one user, browser, purpose and exact settings payload", async () => {
   await db.exec(
     `create or replace function auth.jwt() returns jsonb language sql as $$select '{"session_id":"first"}'::jsonb$$;`,
@@ -314,9 +336,7 @@ test("face demo binds one anonymous match to one user, browser, purpose and exac
   const phone = "a".repeat(64),
     browser = "b".repeat(64)
   const payload = { defaultTitle: "Đã xác thực", defaultValidityDays: 10 }
-  const staff = await run("select face_enroll('Demo','Tester',$1,true)", [
-    vector,
-  ])
+  const staff = await enrollScan(vector)
   const begin = (key, purpose = "defaults", values = payload) =>
     run("select face_begin($1,$2,'ref','qr',$3,$4,$5)", [
       staff,
@@ -339,8 +359,7 @@ test("face demo binds one anonymous match to one user, browser, purpose and exac
       values,
       cancel,
     ])
-  const match = (key, sample = vector) =>
-    run("select face_match($1,$2)", [key, [vector, sample, vector]])
+  const match = (key, sample = vector) => submitScan(key, faceFrames(sample, 5))
   const { id: request } = await begin(phone)
   assert.equal(await finish(request), "pending")
   await assert.rejects(
@@ -443,16 +462,102 @@ test("face demo binds one anonymous match to one user, browser, purpose and exac
     /approval required/,
   )
   const log = await run("select face_history()")
+  assert.equal(
+    log.filter((e) => e.method === "passive" && e.result === "matched").length,
+    2,
+  )
+  assert.ok(log.some((e) => e.method === "enroll"))
   assert.equal(log.filter((row) => row.result === "approved").length, 2)
   assert.equal(JSON.stringify(log).includes(phone), false)
   await run("select face_revoke($1)", [staff])
   assert.deepEqual(await run("select face_directory('admin')"), [])
 })
 
+test("face scan policy enforces fresh distinct frames, pose, liveness and channel", async () => {
+  const v = Array(128).fill(0.1)
+  const frames = faceFrames(v, 5)
+  await assert.rejects(enrollScan(v, true, frontChecks()), /Invalid enrollment/)
+  await assert.rejects(
+    enrollScan(
+      v,
+      true,
+      enrollmentChecks.map(([a, b, c]) => [a, b, Math.abs(c)]),
+    ),
+    /Invalid enrollment/,
+  )
+  assert.equal(
+    await run("select to_regprocedure('public.face_match(text,real[])')"),
+    null,
+  )
+  assert.equal(
+    await run(
+      "select to_regprocedure('public.face_enroll(text,text,real[],boolean)')",
+    ),
+    null,
+  )
+  const person = await enrollScan(v)
+  const browser = "i".repeat(64)
+  const start = (key, channel = "qr") =>
+    run("select face_begin($1,'quote_pdf','BG-002',$2,$3,$4,'{}')", [
+      person,
+      channel,
+      browser,
+      key,
+    ])
+  const camera = "j".repeat(64),
+    withTilt = "k".repeat(64),
+    rejected = "l".repeat(64)
+  await start(camera, "camera")
+  await logout()
+  await db.exec("set role anon")
+  assert.equal(await submitScan(camera, frames), false)
+  await assert.rejects(enrollScan(v), /permission denied/)
+  await db.exec("reset role")
+  await login()
+  assert.equal(await submitScan(camera, frames), true)
+  const req = await start(withTilt)
+  const tilt = req.direction === "left" ? 17 : -17
+  const challenge = (angle) => [
+    ...frontChecks(0.5),
+    [0.8, 0.8, angle],
+    [0.7, 0.7, 0],
+  ]
+  assert.equal(
+    await submitScan(withTilt, faceFrames(v, 7), challenge(tilt)),
+    true,
+  )
+  await start(rejected)
+  assert.equal(await submitScan(rejected, [], []), false)
+  assert.equal(await submitScan(rejected, frames), false)
+  const log = await run("select face_history()")
+  assert.ok(log.some((e) => e.method === "challenge" && e.result === "matched"))
+  assert.ok(log.some((e) => e.method === "blocked" && e.result === "failed"))
+  const check = (samples, checks) =>
+    run("select face_demo.capture_method($1,$2,$3,false)", [
+      samples,
+      checks,
+      req.direction,
+    ])
+  for (const [samples, checks] of [
+    [faceFrames(v, 7), challenge(-tilt)],
+    [Array(5).fill(v), frontChecks()],
+    [frames, frontChecks(0.5)],
+    [frames, frontChecks(0.05)],
+    [frames, frontChecks(1.1)],
+    [frames, frontChecks(null)],
+    [frames, frontChecks().slice(1)],
+    [frames, null],
+    [null, frontChecks()],
+    [faceFrames(v, 7), [...frontChecks(0.25), [1, 1, tilt], [1, 1, 0]]],
+    [faceFrames(v, 7), [...frontChecks(0.5), [1, 1, tilt], [1, 1, tilt]]],
+  ])
+    assert.equal(await check(samples, checks), "blocked")
+  await run("select face_revoke($1)", [person])
+})
+
 test("face demo rejects non-admin enrollment, invalid vectors and revoked requests", async () => {
   const v = Array(128).fill(0.1)
-  const enroll = (values, consent) =>
-    run("select face_enroll('Test','Staff',$1,$2)", [values, consent])
+  const enroll = enrollScan
   await assert.rejects(enroll(v, false), /Invalid enrollment/)
   await assert.rejects(enroll([1], true), /Invalid enrollment/)
   await assert.rejects(enroll(Array(128).fill(0), true), /Invalid enrollment/)
@@ -467,7 +572,7 @@ test("face demo rejects non-admin enrollment, invalid vectors and revoked reques
   ])
   assert.equal(await run("select face_prompt($1)", [b]), null)
   await run("select face_revoke($1)", [member])
-  assert.equal(await run("select face_match($1,$2)", [b, [v, v, v]]), false)
+  assert.equal(await submitScan(b, faceFrames(v, 5)), false)
   await logout()
   await db.query("update profiles set role='staff' where id=$1", [actor])
   await login()
