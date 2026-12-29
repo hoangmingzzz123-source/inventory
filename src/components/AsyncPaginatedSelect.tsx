@@ -1,4 +1,6 @@
+import { displayLabel } from "../lib/displayLabel"
 import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { useLang } from "../i18n/LangContext"
 import { createPortal } from "react-dom"
 import { ChevronDown, Loader2, Search, X } from "lucide-react"
 
@@ -56,6 +58,7 @@ export default function AsyncPaginatedSelect<T extends AsyncSelectOption>({
   className = "",
   buttonClassName = "h-9 text-sm",
 }: AsyncPaginatedSelectProps<T>) {
+  const { lang } = useLang()
   const listboxId = useId()
   const anchorRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -90,7 +93,7 @@ export default function AsyncPaginatedSelect<T extends AsyncSelectOption>({
       setSelection(null)
       return
     }
-    if (selectedOption?.value === value) {
+    if (selectedOption?.value === value && displayLabel(selectedOption.label)) {
       setSelection(current => current?.value === selectedOption.value && current.label === selectedOption.label
         ? current
         : selectedOption)
@@ -193,10 +196,13 @@ export default function AsyncPaginatedSelect<T extends AsyncSelectOption>({
     setSearch("")
   }
 
+  const unavailable = lang === "vi" ? "Không tải được tên" : "Name unavailable"
+  const selectedLabel = value ? displayLabel(selection?.value === value ? selection.label : "",
+    options.find(option => option.value === value)?.label) || unavailable : placeholder
   const panel = open && !disabled ? createPortal(
     <div
       ref={panelRef}
-      className="fixed z-[120] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl"
+      className="select-popover fixed z-[120] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl"
       style={panelPosition}
     >
       <div className="border-b border-slate-100 p-2">
@@ -229,10 +235,10 @@ export default function AsyncPaginatedSelect<T extends AsyncSelectOption>({
             aria-selected={option.value === value}
             key={option.value}
             onClick={() => choose(option)}
-            className={`block w-full truncate px-3 py-2 text-left text-xs hover:bg-blue-50 ${option.value === value ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-700"}`}
-            title={option.label}
+            className={`block w-full break-words px-3 py-2.5 text-left text-[13px] hover:bg-blue-50 ${option.value === value ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-700"}`}
+            title={displayLabel(option.label, option.code) || unavailable}
           >
-            {option.label}
+            {displayLabel(option.label, option.code) || unavailable}
           </button>
         ))}
         {!loading && options.length === 0 && !error && <div className="px-3 py-6 text-center text-xs text-slate-400">{emptyText}</div>}
@@ -259,9 +265,9 @@ export default function AsyncPaginatedSelect<T extends AsyncSelectOption>({
         disabled={disabled}
         onClick={() => setOpen(current => !current)}
         className={`min-w-0 flex-1 truncate px-3 text-left outline-none disabled:cursor-default ${selection || value ? "text-slate-800" : "text-slate-400"} ${buttonClassName}`}
-        title={selection?.label ?? ""}
+        title={selectedLabel}
       >
-        {selection?.label || placeholder}
+        {selectedLabel}
       </button>
       {allowClear && value && !disabled && <button type="button" aria-label={clearLabel} onClick={() => choose(null)} className="px-1 text-slate-400 hover:text-slate-600"><X size={13} /></button>}
       <button type="button" tabIndex={-1} disabled={disabled} onClick={() => setOpen(current => !current)} className="px-2 text-slate-400 disabled:cursor-default"><ChevronDown size={14} /></button>

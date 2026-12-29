@@ -1,69 +1,121 @@
-import { ArrowDown, ArrowLeftRight, BarChart3, BookOpen, CheckCircle2, ClipboardList, CreditCard, FileText, Package, Settings, ShieldCheck, ShoppingCart, Truck, Warehouse } from "lucide-react"
+import { useState } from "react"
+import { ArrowDown, ArrowLeftRight, ArrowUpRight, BarChart3, BookOpen, CheckCircle2, ChevronDown, ClipboardList, CreditCard, FileText, Package, Search, ShieldCheck, ShoppingCart, Truck, Warehouse } from "lucide-react"
 import { useLang } from "../i18n/LangContext"
+import { normalizeSearch } from "../lib/displayLabel"
 
-const steps = [
-  { icon: ClipboardList, vi: "Thiết lập dữ liệu gốc", en: "Set up master data", detailVi: "Tạo sản phẩm, danh mục, hãng, đơn vị, kho, khách hàng và nhà cung cấp.", detailEn: "Create products, categories, brands, units, warehouses, customers, and suppliers.", color: "blue" },
-  { icon: FileText, vi: "Lập báo giá", en: "Create quotation", detailVi: "Chọn khách hàng, danh mục, số lượng, giá bán, VAT và chiết khấu.", detailEn: "Select a customer, categories, quantities, prices, VAT, and discounts.", color: "indigo" },
-  { icon: CheckCircle2, vi: "Gửi và duyệt", en: "Send and accept", detailVi: "Lưu nháp, gửi khách hàng, chấp thuận hoặc từ chối báo giá.", detailEn: "Save a draft, send it, then accept or reject the quotation.", color: "emerald" },
-  { icon: Truck, vi: "Phân bổ và giao", en: "Allocate and deliver", detailVi: "Ghép SKU từ tồn hoặc hàng mới, giữ chỗ rồi xuất kho khi giao.", detailEn: "Mix existing/new SKUs, reserve them, then issue stock at delivery.", color: "amber" },
-  { icon: Warehouse, vi: "Cập nhật tồn kho", en: "Update inventory", detailVi: "Tồn kho, chi tiết phiếu nhập và sổ kho được cập nhật theo từng sản phẩm.", detailEn: "Stock balance, receipt details, and inventory ledger update per product.", color: "teal" },
-  { icon: BarChart3, vi: "Theo dõi và báo cáo", en: "Monitor and report", detailVi: "Xem Dashboard, tồn kho, doanh thu, mua hàng, công nợ và báo cáo.", detailEn: "Review the Dashboard, inventory, revenue, purchases, receivables, and reports.", color: "rose" },
-]
+type GuideProps = {
+  canAccess: (screen: string) => boolean
+  onNavigate: (screen: string) => void
+  destinations: { id: string; label: string }[]
+}
 
-const colorMap: Record<string, string> = { blue: "bg-blue-50 text-blue-700 border-blue-200", indigo: "bg-indigo-50 text-indigo-700 border-indigo-200", emerald: "bg-emerald-50 text-emerald-700 border-emerald-200", amber: "bg-amber-50 text-amber-700 border-amber-200", teal: "bg-teal-50 text-teal-700 border-teal-200", rose: "bg-rose-50 text-rose-700 border-rose-200" }
-
-export default function UserGuide() {
+export default function UserGuide({ canAccess, onNavigate, destinations }: GuideProps) {
   const { lang } = useLang()
   const vi = lang === "vi"
+  const [detailed, setDetailed] = useState(false)
+  const [search, setSearch] = useState("")
+  const query = normalizeSearch(search)
+  const topics = [
+  { icon: <Package size={17} />, title: vi ? "1. Dữ liệu gốc" : "1. Master data", items: vi ? ["Tạo danh mục, hãng và đơn vị trước khi tạo sản phẩm.", "Khai báo kho để sử dụng khi nhập hoặc chuyển kho.", "Tạo khách hàng và nhà cung cấp với đầy đủ thông tin liên hệ."] : ["Create categories, brands, and units before products.", "Set up warehouses for receiving and transfers.", "Create customers and suppliers with complete contact details."], screens: ["categories", "units", "products", "warehouses", "customers", "suppliers"] },
+  { icon: <FileText size={17} />, title: vi ? "2. Báo giá và bán hàng" : "2. Quotations and sales", items: vi ? ["Tạo báo giá theo danh mục. chưa cần chốt SKU hoặc nhà cung cấp.", "Sau khi khách chấp thuận, phân bổ đủ từng danh mục vào tồn hiện có hoặc hàng cần nhập. Hệ thống tạo một PO cho mỗi nhà cung cấp.", "Duyệt và nhận đủ mọi PO. có thể nhận từng phần. Chỉ khi nhận đủ, báo giá mới chuyển sang Chờ giao hàng. Nhận hàng mới tạo tồn kho và reservation.", "Hủy báo giá sẽ giải phóng reservation và hủy PO còn mở. hàng đã nhận vẫn ở kho. Chọn Giao hàng sau khi đủ PO để xuất kho, chốt giá vốn FIFO/Bình quân và tạo hóa đơn.", "PDF/Excel khách hàng không hiển thị giá vốn."] : ["Create quotations by category without fixing a SKU or supplier.", "After acceptance, allocate every category exactly across existing stock and items to purchase. The system creates one PO per supplier.", "Approve and fully receive every PO. partial receipts are supported. Only then does the quotation move to Awaiting Delivery. Stock and reservations are created by actual receipts.", "Cancelling releases reservations and cancels open POs. received goods remain on hand. Deliver only after all POs are complete to issue inventory, finalize FIFO/average COGS, and create the invoice.", "Customer exports hide cost data."], screens: ["quotations", "delivery", "invoices"] },
+  { icon: <ShoppingCart size={17} />, title: vi ? "3. Mua hàng và nhập kho" : "3. Purchasing and receiving", items: vi ? ["Tạo đơn mua hàng (PO) với nhà cung cấp, kho và chi tiết sản phẩm.", "Duyệt PO rồi chọn Nhận hàng. nhập số lượng và đơn giá thực tế của lần nhận, có thể khác PO.", "Mỗi lần nhận tạo một lớp giá vốn riêng. Sản phẩm theo lô bắt buộc có số lô. có thể ghi ngày sản xuất và hạn sử dụng.", "Chọn FIFO hoặc Bình quân di động tại Cài đặt công ty. tồn kho, điều chuyển và giá vốn bán hàng sẽ dùng cùng phương pháp."] : ["Create a PO with supplier, warehouse, and product lines.", "Approve it and choose Receive Goods. enter the actual quantity and receipt cost, which may differ from the PO.", "Every receipt creates a separate cost layer. Batch-tracked products require a batch number and may record manufacture and expiry dates.", "Choose FIFO or Moving Average in Company Settings. inventory valuation, transfers, and sales COGS use the same method."], screens: ["purchase-orders", "goods-receipt", "purchase-return"] },
+  { icon: <BarChart3 size={17} />, title: vi ? "4. Dashboard và báo cáo" : "4. Dashboard and reports", items: vi ? ["Dashboard hiển thị dữ liệu thật theo công ty sau khi đăng nhập.", "Dùng tồn kho hiện tại và sổ kho để kiểm tra số lượng.", "Xuất các bảng dữ liệu ra Excel/CSV khi cần phân tích."] : ["After login, Dashboard shows live data for the active organization.", "Use stock balance and ledger to verify quantities.", "Export data to Excel/CSV for further analysis."], screens: ["dashboard", "reports", "stock-balance", "stock-ledger"] },
+  { icon: <ArrowLeftRight size={17} />, title: vi ? "5. Điều chỉnh, chuyển kho và trả hàng" : "5. Adjustments, transfers, and returns", items: vi ? ["Điều chỉnh ghi nhận phần chênh lệch giữa tồn thực tế và sổ kho.", "Chuyển kho tạo đồng thời một dòng xuất và một dòng nhập có cùng tham chiếu.", "Dùng đảo phiếu hoặc phiếu trả để giữ nguyên lịch sử thay vì xóa chứng từ đã hoàn tất."] : ["Adjustments record the difference between physical and ledger stock.", "Transfers create matching outbound and inbound movements under one reference.", "Use reversals or returns to preserve history instead of deleting completed documents."], screens: ["adjustment", "transfer", "purchase-return"] },
+  { icon: <CreditCard size={17} />, title: vi ? "6. Công nợ và dòng tiền" : "6. Balances and cash flow", items: vi ? ["Phiếu giao hàng tạo hóa đơn và công nợ khách hàng tương ứng.", "Ghi nhận thu hoặc chi từ đúng chứng từ nguồn. hệ thống không cho vượt số dư còn lại.", "Đối chiếu phải thu, phải trả và sổ quỹ trong màn hình Tài chính và Báo cáo."] : ["A delivery creates its linked invoice and customer balance.", "Record receipts or payments against the source document. amounts cannot exceed the outstanding balance.", "Reconcile receivables, payables, and the cash book from Finance and Reports."], screens: ["receivable", "payable", "customer-receipt", "supplier-payment", "cashbook"] },
+  { icon: <ShieldCheck size={17} />, title: vi ? "7. Người dùng, quyền và kiểm toán" : "7. Users, permissions, and audit", items: vi ? ["Quản trị viên tạo liên kết mời theo email và vai trò. liên kết hết hạn sau 7 ngày.", "Cấu hình quyền xem, tạo, sửa, xóa, duyệt và xuất dữ liệu theo từng vai trò.", "Theo dõi thay đổi nghiệp vụ trong Nhật ký kiểm toán. không chia sẻ tài khoản giữa nhiều người."] : ["Administrators create email- and role-bound invitation links that expire after 7 days.", "Configure view, create, update, delete, approve, and export permissions for each role.", "Review business changes in Audit Logs and never share accounts between people."], screens: ["users", "roles", "audit-logs"] },
+  ]
+  const matches = topics.filter(topic => normalizeSearch([topic.title, ...topic.items].join(" ")).includes(query))
+
+  function step(id: string, Icon: typeof Package, label: string, note: string) {
+    const available = canAccess(id)
+    return (
+      <button type="button" disabled={!available} onClick={() => onNavigate(id)}
+        className="flow-step flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left enabled:hover:border-blue-400 enabled:hover:shadow-sm">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600"><Icon size={18} /></span>
+        <span className="min-w-0 flex-1">
+          <strong className="block text-sm text-slate-800">{label}</strong>
+          {detailed && <span className="mt-1 block text-[13px] leading-5 text-slate-600">{note}</span>}
+        </span>
+        {available && <ArrowUpRight size={15} className="shrink-0 text-slate-400" />}
+      </button>
+    )
+  }
+  const arrow = <ArrowDown aria-hidden size={18} className="mx-auto my-1 text-slate-400" />
   return (
-    <div className="h-full overflow-x-hidden overflow-y-auto bg-slate-50 p-3 sm:p-5">
-      <div className="mx-auto max-w-6xl space-y-3 sm:space-y-5">
-        <section className="rounded-2xl border bg-white p-4 sm:p-6" style={{ borderColor: "var(--border)" }}>
-          <div className="flex items-start gap-3 sm:gap-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white sm:h-12 sm:w-12"><BookOpenIcon /></div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-900 sm:text-xl">{vi ? "Hướng dẫn sử dụng WarehouseOS" : "WarehouseOS User Guide"}</h1>
-              <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500 sm:text-sm sm:leading-6">{vi ? "Thực hiện theo luồng dưới đây để quản lý dữ liệu, bán hàng, nhập kho và theo dõi hiệu quả vận hành." : "Follow this workflow to manage master data, sales, receiving, inventory, and operational performance."}</p>
+    <div className="mx-auto max-w-[1440px] space-y-5 p-3 sm:p-6">
+      <div className="brand-band flex items-center gap-4 rounded-2xl p-5 text-white sm:p-6">
+        <BookOpen className="shrink-0" size={30} />
+        <div><h1 className="text-xl font-bold">{vi ? "Hướng dẫn sử dụng" : "User guide"}</h1>
+          <p className="mt-1 text-sm text-blue-100">{vi ? "Chọn bước có mũi tên để mở chức năng tương ứng." : "Select a step with an arrow to open its screen."}</p>
+        </div>
+      </div>
+      <div className="grid items-start gap-4 xl:grid-cols-[1.2fr_1fr]">
+        <button className="xl:hidden flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm font-semibold text-blue-600"
+          onClick={() => document.querySelector<HTMLInputElement>("#guide-topics input")?.focus()}>
+          <Search size={16} />{vi ? "Tra cứu theo nghiệp vụ" : "Browse topics"}
+        </button>
+        <section className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-semibold">{vi ? "Sơ đồ luồng hệ thống" : "System workflow"}</h2>
+            <div className="flex rounded-xl bg-slate-100 p-1">
+              {[false, true].map(mode => <button key={String(mode)} aria-pressed={mode === detailed} onClick={() => setDetailed(mode)}
+                className="h-9 rounded-lg px-3 text-xs font-semibold text-slate-600 aria-pressed:bg-blue-600 aria-pressed:text-white">
+                {mode ? (vi ? "Chi tiết" : "Details") : (vi ? "Ngắn gọn" : "Overview")}
+              </button>)}
             </div>
           </div>
-        </section>
-
-        <section className="rounded-2xl border bg-white p-4 sm:p-5" style={{ borderColor: "var(--border)" }}>
-          <div className="mb-4 flex items-center justify-between sm:mb-5"><div><h2 className="text-sm font-semibold text-slate-900">{vi ? "Sơ đồ luồng nghiệp vụ" : "Business workflow"}</h2><p className="mt-1 text-xs text-slate-400">{vi ? "Từ dữ liệu gốc đến báo cáo quản trị" : "From master data to management reporting"}</p></div><Settings size={18} className="text-slate-400" /></div>
-          <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-stretch lg:gap-2">
-            {steps.map((step, index) => {
-              const Icon = step.icon
-              return <div key={step.vi} className="flex flex-1 items-center gap-2 lg:block">
-                <div className={`min-h-[132px] flex-1 rounded-xl border p-3 sm:min-h-[164px] sm:p-4 ${colorMap[step.color]}`}>
-                  <div className="mb-3 flex items-center justify-between"><Icon size={22} /><span className="text-[10px] font-bold opacity-60">0{index + 1}</span></div>
-                  <h3 className="text-sm font-bold">{vi ? step.vi : step.en}</h3>
-                  <p className="mt-2 text-xs leading-5 opacity-80">{vi ? step.detailVi : step.detailEn}</p>
-                </div>
-                {index < steps.length - 1 && <ArrowDown size={18} className="mx-auto shrink-0 text-slate-300 lg:hidden" />}
-                {index < steps.length - 1 && <span className="hidden shrink-0 items-center px-0.5 text-slate-300 lg:flex">→</span>}
+          <div key={String(detailed)} className="enter-panel">
+            {step("products", ClipboardList, vi ? "Thiết lập dữ liệu gốc" : "Set up master data", vi ? "Khai báo kho, đơn vị, danh mục, sản phẩm, khách hàng và nhà cung cấp." : "Set up warehouses, units, categories, products, customers and suppliers.")}
+            {arrow}
+            {step("quotations", FileText, vi ? "Báo giá và phân bổ" : "Quote and allocate", vi ? "Chọn kho thực hiện, gửi báo giá và ghi nhận phản hồi. Chỉ phân bổ khi khách đã chấp thuận. Nếu bị từ chối, dừng tại đây." : "Select the warehouse and send the quote. Allocate only after acceptance. Stop if rejected.")}
+            {arrow}
+            <p className="text-center text-sm font-semibold">{vi ? "Kho đã đủ hàng khả dụng?" : "Enough available stock?"}</p>
+            <div className="flow-fork grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-2">
+                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-emerald-600"><CheckCircle2 size={14} />{vi ? "Đủ hàng" : "In stock"}</h3>
+                {step("stock-balance", Warehouse, vi ? "Giữ hàng tại kho" : "Reserve stock", vi ? "Phân bổ SKU có sẵn trên báo giá. Kiểm tra lượng đã giữ và còn khả dụng trong Tồn kho hiện tại." : "Allocate existing SKUs on the quote. Check reserved and available quantities in Stock Balance.")}
               </div>
-            })}
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-2">
+                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-600"><ShoppingCart size={14} />{vi ? "Thiếu hàng" : "Shortage"}</h3>
+                {step("purchase-orders", ShoppingCart, vi ? "Duyệt đơn mua" : "Approve purchases", vi ? "Chọn nhà cung cấp cho phần thiếu khi phân bổ. Duyệt từng đơn mua được tạo." : "Assign suppliers to the shortfall and approve each generated purchase order.")}
+                {arrow}
+                {step("purchase-orders", Package, vi ? "Nhận đủ hàng" : "Receive all items", vi ? "Chọn Nhận hàng trên đơn mua. Có thể nhận nhiều lần. Kiểm tra tất cả đơn đã nhận đủ." : "Choose Receive on the purchase order. Partial receipts are allowed. Complete every order.")}
+              </div>
+            </div>
+            {arrow}
+            {step("quotations", Truck, vi ? "Giao hàng và xuất kho" : "Deliver and issue stock", vi ? "Khi báo giá ở trạng thái Chờ giao hàng, kiểm tra phân bổ rồi chọn Giao hàng. Hệ thống tạo phiếu giao và hóa đơn." : "Once awaiting delivery, verify allocations and deliver the quote to create the delivery note and invoice.")}
+            {arrow}
+            {step("receivable", CreditCard, vi ? "Thu tiền và đối chiếu công nợ" : "Collect and reconcile", vi ? "Đối chiếu hóa đơn với số còn phải thu. Ghi nhận khoản thu theo chứng từ gốc và kiểm tra sổ quỹ." : "Match the invoice to the outstanding balance. Record the payment and check the cash book.")}
+            {arrow}
+            {step("reports", BarChart3, vi ? "Kiểm tra báo cáo" : "Review reports", vi ? "Lọc theo kỳ, kho và sản phẩm để kiểm tra tồn cuối và doanh thu." : "Filter by date, warehouse and product to review closing stock and revenue.")}
           </div>
         </section>
-
-        <div className="grid gap-5 lg:grid-cols-2">
-          <GuideSection icon={<Package size={17} />} title={vi ? "1. Dữ liệu gốc" : "1. Master data"} items={vi ? ["Tạo danh mục, hãng và đơn vị trước khi tạo sản phẩm.", "Khai báo kho để sử dụng khi nhập hoặc chuyển kho.", "Tạo khách hàng và nhà cung cấp với đầy đủ thông tin liên hệ."] : ["Create categories, brands, and units before products.", "Set up warehouses for receiving and transfers.", "Create customers and suppliers with complete contact details."]} />
-          <GuideSection icon={<FileText size={17} />} title={vi ? "2. Báo giá và bán hàng" : "2. Quotations and sales"} items={vi ? ["Tạo báo giá theo danh mục; chưa cần chốt SKU hoặc nhà cung cấp.", "Sau khi khách chấp thuận, phân bổ đủ từng danh mục vào tồn hiện có hoặc hàng cần nhập. Hệ thống tạo một PO cho mỗi nhà cung cấp.", "Duyệt và nhận đủ mọi PO; có thể nhận từng phần. Chỉ khi nhận đủ, báo giá mới chuyển sang Chờ giao hàng. Nhận hàng mới tạo tồn kho và reservation.", "Hủy báo giá sẽ giải phóng reservation và hủy PO còn mở; hàng đã nhận vẫn ở kho. Chọn Giao hàng sau khi đủ PO để xuất kho, chốt giá vốn FIFO/Bình quân và tạo hóa đơn.", "PDF/Excel khách hàng không hiển thị giá vốn."] : ["Create quotations by category without fixing a SKU or supplier.", "After acceptance, allocate every category exactly across existing stock and items to purchase. The system creates one PO per supplier.", "Approve and fully receive every PO; partial receipts are supported. Only then does the quotation move to Awaiting Delivery. Stock and reservations are created by actual receipts.", "Cancelling releases reservations and cancels open POs; received goods remain on hand. Deliver only after all POs are complete to issue inventory, finalize FIFO/average COGS, and create the invoice.", "Customer exports hide cost data."]} />
-          <GuideSection icon={<ShoppingCart size={17} />} title={vi ? "3. Mua hàng và nhập kho" : "3. Purchasing and receiving"} items={vi ? ["Tạo PO với nhà cung cấp, kho và chi tiết sản phẩm.", "Duyệt PO rồi chọn Nhận hàng; nhập số lượng và đơn giá thực tế của lần nhận, có thể khác PO.", "Mỗi lần nhận tạo một lớp giá vốn riêng. Sản phẩm theo lô bắt buộc có số lô; có thể ghi ngày sản xuất và hạn sử dụng.", "Chọn FIFO hoặc Bình quân di động tại Cài đặt công ty; tồn kho, điều chuyển và giá vốn bán hàng sẽ dùng cùng phương pháp."] : ["Create a PO with supplier, warehouse, and product lines.", "Approve it and choose Receive Goods; enter the actual quantity and receipt cost, which may differ from the PO.", "Every receipt creates a separate cost layer. Batch-tracked products require a batch number and may record manufacture and expiry dates.", "Choose FIFO or Moving Average in Company Settings; inventory valuation, transfers, and sales COGS use the same method."]} />
-          <GuideSection icon={<BarChart3 size={17} />} title={vi ? "4. Dashboard và báo cáo" : "4. Dashboard and reports"} items={vi ? ["Dashboard hiển thị dữ liệu thật theo công ty sau khi đăng nhập.", "Dùng tồn kho hiện tại và sổ kho để kiểm tra số lượng.", "Xuất các bảng dữ liệu ra Excel/CSV khi cần phân tích."] : ["After login, Dashboard shows live data for the active organization.", "Use stock balance and ledger to verify quantities.", "Export data to Excel/CSV for further analysis."]} />
-          <GuideSection icon={<ArrowLeftRight size={17} />} title={vi ? "5. Điều chỉnh, chuyển kho và trả hàng" : "5. Adjustments, transfers, and returns"} items={vi ? ["Điều chỉnh ghi nhận phần chênh lệch giữa tồn thực tế và sổ kho.", "Chuyển kho tạo đồng thời một dòng xuất và một dòng nhập có cùng tham chiếu.", "Dùng đảo phiếu hoặc phiếu trả để giữ nguyên lịch sử thay vì xóa chứng từ đã hoàn tất."] : ["Adjustments record the difference between physical and ledger stock.", "Transfers create matching outbound and inbound movements under one reference.", "Use reversals or returns to preserve history instead of deleting completed documents."]} />
-          <GuideSection icon={<CreditCard size={17} />} title={vi ? "6. Công nợ và dòng tiền" : "6. Balances and cash flow"} items={vi ? ["Phiếu giao hàng tạo hóa đơn và công nợ khách hàng tương ứng.", "Ghi nhận thu hoặc chi từ đúng chứng từ nguồn; hệ thống không cho vượt số dư còn lại.", "Đối chiếu phải thu, phải trả và sổ quỹ trong màn hình Tài chính và Báo cáo."] : ["A delivery creates its linked invoice and customer balance.", "Record receipts or payments against the source document; amounts cannot exceed the outstanding balance.", "Reconcile receivables, payables, and the cash book from Finance and Reports."]} />
-          <GuideSection icon={<ShieldCheck size={17} />} title={vi ? "7. Người dùng, quyền và kiểm toán" : "7. Users, permissions, and audit"} items={vi ? ["Quản trị viên tạo liên kết mời theo email và vai trò; liên kết hết hạn sau 7 ngày.", "Cấu hình quyền xem, tạo, sửa, xóa, duyệt và xuất dữ liệu theo từng vai trò.", "Theo dõi thay đổi nghiệp vụ trong Nhật ký kiểm toán; không chia sẻ tài khoản giữa nhiều người."] : ["Administrators create email- and role-bound invitation links that expire after 7 days.", "Configure view, create, update, delete, approve, and export permissions for each role.", "Review business changes in Audit Logs and never share accounts between people."]} />
-        </div>
+        <section id="guide-topics" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+          <h2 className="font-semibold">{vi ? "Tra cứu theo nghiệp vụ" : "Browse topics"}</h2>
+          <label className="my-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 focus-within:border-blue-500">
+            <Search size={17} className="text-slate-500" />
+            <input type="search" aria-label={vi ? "Tìm hướng dẫn" : "Search guide"} value={search} onChange={event => setSearch(event.target.value)}
+              placeholder={vi ? "Tìm theo từ khóa, ví dụ chuyển kho" : "Search topics, e.g. transfers"}
+              className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none" />
+          </label>
+          {matches.map(topic => (
+            <details key={topic.title + query} open={!!query} className="group border-t border-slate-200">
+              <summary className="flex cursor-pointer list-none items-center gap-2 py-4 text-sm font-medium">
+                <span className="text-blue-600">{topic.icon}</span>{topic.title}
+                <ChevronDown size={16} className="ml-auto transition-transform group-open:rotate-180" />
+              </summary>
+              <ol className="ml-5 list-decimal space-y-2 text-[13px] leading-5 text-slate-600">
+                {topic.items.map(item => <li key={item}>{item}</li>)}
+              </ol>
+              <div className="my-3 flex flex-wrap gap-2">
+                {destinations.filter(item => topic.screens.includes(item.id)).map(item =>
+                  <button key={item.id} onClick={() => onNavigate(item.id)} className="flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700">{item.label}<ArrowUpRight size={13} /></button>)}
+              </div>
+            </details>
+          ))}
+          {!matches.length && <p role="status" className="text-sm text-slate-500">{vi ? "Không có kết quả. Hãy thử từ khóa ngắn hơn." : "No results. Try a shorter phrase."}</p>}
+        </section>
       </div>
     </div>
   )
-}
-
-function GuideSection({ icon, title, items }: { icon: React.ReactNode; title: string; items: string[] }) {
-  return <section className="rounded-2xl border bg-white p-5" style={{ borderColor: "var(--border)" }}><div className="mb-3 flex items-center gap-2 text-blue-600"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50">{icon}</span><h2 className="text-sm font-semibold text-slate-900">{title}</h2></div><ul className="space-y-2 text-xs leading-5 text-slate-600">{items.map(item => <li key={item} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />{item}</li>)}</ul></section>
-}
-
-function BookOpenIcon() {
-  return <BookOpen size={23} />
 }

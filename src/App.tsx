@@ -136,7 +136,22 @@ function AppInner() {
   const [active, setActive] = useState(initialScreen)
   const navigationHistory = useRef<string[]>([initialScreen])
   const [visitedScreens, setVisitedScreens] = useState<string[]>([initialScreen])
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 768)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 899px)").matches)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const drawer = useRef<HTMLDialogElement>(null)
+  const main = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 899px)")
+    const resize = () => { setMobile(media.matches); setDrawerOpen(false) }
+    media.addEventListener("change", resize)
+    return () => media.removeEventListener("change", resize)
+  }, [])
+  useEffect(() => {
+    if (mobile && drawerOpen) drawer.current?.showModal()
+    else drawer.current?.close()
+  }, [drawerOpen, mobile])
+  useEffect(() => { main.current?.scrollTo(0, 0) }, [active])
   const [toast, setToast] = useState<ToastPayload | null>(null)
   const [confirmation, setConfirmation] = useState<AppConfirmRequest | null>(null)
   const [demoFeatureHidden, setDemoFeatureHiddenState] = useState(false)
@@ -156,6 +171,7 @@ function AppInner() {
   const showSystemDemo = Boolean(user && role === "admin" && demoFeatureEnabled && !demoFeatureHidden)
 
   const navigateTo = (screen: string) => {
+    setDrawerOpen(false)
     if (!screen || screen === active) return
     navigationHistory.current = [...navigationHistory.current, screen]
     setActive(screen)
@@ -236,8 +252,8 @@ function AppInner() {
   }
   const canAccess = (screen: string) => {
     if (!isScreenFeatureEnabled(screen)) return false
-    if (!user) return true
     if (screen === "system-demo") return showSystemDemo
+    if (!user) return true
     if (role === "admin") return true
     if (["dashboard", "user-guide", "notifications", "settings"].includes(screen)) return true
 
@@ -272,7 +288,7 @@ function AppInner() {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault()
-        window.dispatchEvent(new CustomEvent("open-search"))
+        if (!document.querySelector("dialog[open], [aria-modal=true]")) window.dispatchEvent(new CustomEvent("open-search"))
       }
     }
     window.addEventListener("keydown", handler)
@@ -291,8 +307,8 @@ function AppInner() {
 
   function renderScreen(screen: string) {
     switch (screen) {
-      case "dashboard":        return <Dashboard />
-      case "user-guide":       return canAccess("user-guide") ? <UserGuide /> : null
+      case "dashboard":        return <Dashboard canAccess={canAccess} onNavigate={navigateTo} />
+      case "user-guide":       return canAccess("user-guide") ? <UserGuide destinations={destinations} canAccess={canAccess} onNavigate={navigateTo} /> : null
       case "quotations":       return canAccess("quotations") ? <Quotations /> : null
       case "products":         return canAccess("products") ? <Products /> : null
       case "purchase-orders":  return canAccess("purchase-orders") ? <PurchaseOrders /> : null
@@ -330,24 +346,43 @@ function AppInner() {
     }
   }
 
+  const sidebar = <Sidebar active={active} onNavigate={navigateTo} canAccess={canAccess}
+    collapsed={!mobile && sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)}
+    onClose={mobile ? () => setDrawerOpen(false) : undefined} />
+  const destinations = Object.entries(breadcrumbKeys)
+    .filter(([id]) => canAccess(id))
+    .map(([id, path]) => ({
+      id, label: t(path[path.length - 1] as any), group: path.length > 1 ? t(path[0] as any) : "",
+    }))
+
   return (
-    <div className="flex flex-col h-screen overflow-hidden" style={{ background: "var(--background)" }}>
+    <div className="flex flex-col h-dvh overflow-hidden" style={{ background: "var(--background)" }}>
       {/* Demo mode banner */}
       {isDemo && <DemoBanner onGoLive={() => window.location.search = "?auth"} />}
 
       <div className="flex flex-1 overflow-hidden min-h-0">
-        <Sidebar active={active} onNavigate={navigateTo} collapsed={sidebarCollapsed} showSystemDemo={showSystemDemo} />
+        {mobile ? (
+          <dialog ref={drawer} aria-label={lang === "vi" ? "Điều hướng" : "Navigation"}
+            className="m-0 h-dvh max-h-dvh max-w-[90vw] bg-white p-0 backdrop:bg-slate-950/40"
+            onClose={() => setDrawerOpen(false)} onClick={event => {
+              if (event.target === event.currentTarget) setDrawerOpen(false)
+            }}>
+            {sidebar}
+          </dialog>
+        ) : sidebar}
 
         <div className="flex flex-col flex-1 overflow-hidden min-w-0">
           <Topbar
             breadcrumbs={breadcrumbs}
-            onToggleSidebar={() => setSidebarCollapsed(c => !c)}
+            destinations={destinations}
+            expanded={mobile ? drawerOpen : !sidebarCollapsed}
+            onToggleSidebar={() => mobile ? setDrawerOpen(true) : setSidebarCollapsed(c => !c)}
             onNavigate={navigateTo}
             onNavigateBack={navigateBack}
             userMenu={
               user ? (
                 <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                  <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-600">
                     <User size={13} className="text-slate-400" />
                     <span className="max-w-[120px] truncate">{profile?.full_name ?? user.email}</span>
                     {!isDemo && (
@@ -357,7 +392,7 @@ function AppInner() {
                   <button
                     onClick={() => signOut()}
                     title={lang === "vi" ? "Đăng xuất" : "Sign out"}
-                    className="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:text-red-500 hover:bg-red-50"
+                    className="w-9 h-10 flex items-center justify-center rounded-md text-slate-500 hover:text-red-500 hover:bg-red-50"
                   >
                     <LogOut size={13} />
                   </button>
@@ -365,7 +400,7 @@ function AppInner() {
               ) : null
             }
           />
-          <main className="flex-1 overflow-auto" onFocusCapture={selectEditableText} onClickCapture={selectEditableText}>
+          <main ref={main} className="workspace flex-1 overflow-auto" onFocusCapture={selectEditableText} onClickCapture={selectEditableText}>
             <AppErrorBoundary scope="page">
               <Suspense fallback={<ScreenLoading />}>
                 {visitedScreens.map(screen => (

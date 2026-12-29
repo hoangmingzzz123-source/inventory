@@ -1,3 +1,4 @@
+import { displayLabel } from "./displayLabel"
 /**
  * Data service — returns mock data in demo mode, Supabase data in live mode.
  * Each function accepts { isDemo, orgId } and returns typed results.
@@ -383,6 +384,21 @@ async function selectRelated(table: string, columns: string, key: string, ids: s
     data.push(...result.data)
   }
   return { data, error: null }
+}
+
+// Resolve existing selections independently of search results, including inactive records.
+// Keep the same tenant and demo-data filters as the source document.
+async function relatedNames(table: "warehouses" | "customers" | "products" | "categories" | "profiles",
+  ids: string[], orgId?: string) {
+  const rows = new Map<string, Record<string, any>>()
+  if (!orgId || !ids.length) return rows
+  const columns = {
+    warehouses: "id,name,code", customers: "id,name,code", products: "id,name,sku",
+    categories: "id,name_vi,name_en,code", profiles: "id,full_name,email",
+  }
+  const result = await selectRelated(table, columns[table], "id", ids, query => query.eq("org_id", orgId))
+  for (const row of result.data) rows.set(row.id, row)
+  return rows
 }
 
 async function singleSelect(table: string, columns = "*", configure?: (query: any) => any) {
@@ -879,7 +895,13 @@ export async function deleteWarehouse(id: string, { isDemo }: Ctx) {
 
 // ─── Purchase Orders ─────────────────────────────────────────
 export async function fetchPurchaseOrders({ isDemo, orgId }: Ctx) {
-  if (isDemo) return { data: mock.purchaseOrders, error: null }
+  if (isDemo) return {
+    data: (mock.purchaseOrders as any[]).map(row => ({
+      ...row, ref: displayLabel(row.ref, row.id), supplier_name: row.supplier_name ?? row.supplier,
+      warehouse_name: row.warehouse_name ?? row.warehouse, created_by: row.created_by ?? row.createdBy,
+      created_at: row.created_at ?? row.date,
+    })), error: null,
+  }
   const { data, error } = await safeSelect("purchase_orders", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
   const rows = data as any[] ?? []
   const ids = rows.map(row => row.id).filter(Boolean)
@@ -1768,7 +1790,10 @@ export async function fetchFinanceTransactions({ isDemo, orgId }: Ctx) {
 export async function fetchAuditEvents({ isDemo, orgId }: Ctx) {
   if (isDemo) return { data: [], error: null }
   const { data, error } = await safeSelect("audit_events", "*", query => orgId ? query.eq("org_id", orgId).order("created_at", { ascending: false }) : query)
-  return { data: data as any[] ?? [], error }
+  const actors = await relatedNames("profiles", data.map(row => row.actor_id).filter(Boolean), orgId)
+  return { data: data.map(row => ({
+    ...row, actor_name: displayLabel(actors.get(row.actor_id)?.full_name, actors.get(row.actor_id)?.email),
+  })), error }
 }
 
 export async function recordFinanceTransaction(payload: Record<string, any>, { isDemo }: Ctx) {
@@ -1848,7 +1873,7 @@ export async function fetchQuotationReference(
           referenceType: "SALE" as const,
           quotationItemId: String(item.id),
           quotationId: String(quotation.id),
-          quotationLabel: String(quotation.quotation_number ?? quotation.id),
+          quotationLabel: displayLabel(quotation.quotation_number),
           quotationStatus: quotation.status,
           productId: product?.id ?? null,
           productName: product?.name ?? item.product_name ?? item.name ?? item.category_name,
@@ -2044,7 +2069,8 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
       customer_id: quotation.customer_id ?? "",
       customer_name: quotation.customer_name ?? quotation.customer ?? "",
       warehouse_id: quotation.warehouse_id ?? mock.warehouses[0]?.code ?? "",
-      warehouse_name: quotation.warehouse_name ?? mock.warehouses[0]?.name ?? "",
+      warehouse_name: displayLabel(quotation.warehouse_name,
+        mock.warehouses.find((w: any) => [w.id, w.code].includes(quotation.warehouse_id ?? mock.warehouses[0]?.code))?.name),
       discount_val: quotation.discount_val ?? quotation.discount_pct ?? 0,
       discount_type: quotation.discount_type ?? "pct",
       status: quotation.status ?? "Draft",
@@ -2077,6 +2103,8 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
   }
   const { data, error } = await safeSelect("quotations", "*", query => orgId ? query.eq("org_id", orgId).order("date", { ascending: false }) : query)
   const quotationRows = data as any[] ?? []
+  const warehouseNames = relatedNames("warehouses", quotationRows.map(row => row.warehouse_id).filter(Boolean), orgId)
+  const customerNames = relatedNames("customers", quotationRows.filter(row => !displayLabel(row.customer_name)).map(row => row.customer_id).filter(Boolean), orgId)
   const quotationIds = quotationRows.map(row => row.id).filter(Boolean)
   const [itemsResult, allocationResult, reservationResult] = quotationIds.length
     ? await Promise.all([
@@ -2090,6 +2118,11 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
         { data: [], error: null },
       ]
   const quotationItems = itemsResult.data as any[] ?? []
+  const [warehouses, customers, categories, products] = await Promise.all([
+    warehouseNames, customerNames,
+    relatedNames("categories", quotationItems.filter(row => !displayLabel(row.category_name)).map(row => row.category_id).filter(Boolean), orgId),
+    relatedNames("products", allocationResult.data.map(row => row.product_id).filter(Boolean), orgId),
+  ])
   const quotationItemIds = quotationItems.map(item => item.id).filter(Boolean)
   const referenceResult = quotationItemIds.length
     ? await selectRelated("quotation_item_references", "quotation_item_id, snapshot", "quotation_item_id", quotationItemIds)
@@ -2100,6 +2133,8 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
   const itemsByQuotation = quotationItems.reduce((groups, item) => {
     ;(groups[item.quotation_id] ??= []).push({
       ...item,
+      category_name: displayLabel(item.category_name, categories.get(item.category_id)?.name_vi,
+        categories.get(item.category_id)?.name_en, categories.get(item.category_id)?.code, item.product_name),
       reference: referenceByItem.get(item.id) ?? null,
     })
     return groups
@@ -2110,6 +2145,8 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
   const allocationsByQuotation = (allocationResult.data as any[] ?? []).reduce((groups, allocation) => {
     ;(groups[allocation.quotation_id] ??= []).push({
       ...allocation,
+      product_name: displayLabel(products.get(allocation.product_id)?.name, allocation.product_name),
+      sku: displayLabel(products.get(allocation.product_id)?.sku, allocation.sku),
       reservation_status: reservationByAllocation.get(allocation.id)?.status ?? null,
     })
     return groups
@@ -2119,7 +2156,9 @@ export async function fetchQuotations({ isDemo, orgId }: Ctx) {
       ...row,
       items: itemsByQuotation[row.id] ?? [],
       allocations: allocationsByQuotation[row.id] ?? [],
-      customer_name: row.customer_name ?? row.customer ?? "",
+      quotation_number: displayLabel(row.quotation_number),
+      warehouse_name: displayLabel(warehouses.get(row.warehouse_id)?.name, warehouses.get(row.warehouse_id)?.code, row.warehouse_name),
+      customer_name: displayLabel(row.customer_name, customers.get(row.customer_id)?.name, customers.get(row.customer_id)?.code, row.customer),
       customer_id: row.customer_id ?? row.customerId ?? "",
       valid_until: row.valid_until ?? row.validUntil ?? "",
       discount_val: row.discount_val ?? row.discount ?? 0,
@@ -2207,7 +2246,7 @@ export async function fetchDashboardData({ isDemo, orgId }: Ctx) {
         : `${toNumber(row.items)} items`
       const extraVi = items.length > 2 ? ` và ${items.length - 2} mặt hàng khác` : ""
       const extraEn = items.length > 2 ? ` and ${items.length - 2} more` : ""
-      const reference = row.ref || row.id
+      const reference = displayLabel(row.ref, row.code) || "—"
       const warehouse = row.warehouse_name || "warehouse"
       return {
         type: "purchase",
@@ -2218,8 +2257,8 @@ export async function fetchDashboardData({ isDemo, orgId }: Ctx) {
         user: row.created_by || "System",
       }
     }),
-    ...activePurchases.map(row => ({ type: "purchase", text: `Purchase order ${row.ref || row.id} created`, textEn: `Purchase order ${row.ref || row.id} created`, textVi: `Đơn mua hàng ${row.ref || row.id} đã được tạo`, time: row.created_at || row.date, user: row.created_by || "System" })),
-    ...activeSales.map(row => ({ type: "sales", text: `Sales order ${row.ref || row.id} created`, textEn: `Sales order ${row.ref || row.id} created`, textVi: `Đơn bán hàng ${row.ref || row.id} đã được tạo`, time: row.created_at || row.date, user: row.created_by || "System" })),
+    ...activePurchases.map(row => ({ type: "purchase", text: `Purchase order ${displayLabel(row.ref, row.code) || "—"} created`, textEn: `Purchase order ${displayLabel(row.ref, row.code) || "—"} created`, textVi: `Đơn mua hàng ${displayLabel(row.ref, row.code) || "—"} đã được tạo`, time: row.created_at || row.date, user: row.created_by || "System" })),
+    ...activeSales.map(row => ({ type: "sales", text: `Sales order ${displayLabel(row.ref, row.code) || "—"} created`, textEn: `Sales order ${displayLabel(row.ref, row.code) || "—"} created`, textVi: `Đơn bán hàng ${displayLabel(row.ref, row.code) || "—"} đã được tạo`, time: row.created_at || row.date, user: row.created_by || "System" })),
     ...ledger.map(row => {
       const movementType = String(row.movement_type || "Inventory").toUpperCase()
       const movementVi: Record<string, string> = {
@@ -2435,7 +2474,7 @@ export async function convertQuotationAllocations(
             id: `PO-${quotation.quotation_number ?? quotation.id}-${supplierId.slice(-8)}`,
             ref: `PO-${quotation.quotation_number ?? quotation.id}-${supplierId.slice(-8)}`,
             supplier_id: allocation.supplier_id,
-            supplier_name: supplier?.name ?? supplierId,
+            supplier_name: displayLabel(supplier?.name, supplier?.code),
             warehouse_id: quotation.warehouse_id,
             warehouse_name: quotation.warehouse_name,
             quotation_id: quotation.id,

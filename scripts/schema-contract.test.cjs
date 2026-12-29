@@ -765,7 +765,9 @@ test("Demo UI supports feature visibility, run history, links, and confirmed cle
   assert.match(systemDemoScreen, /runLocked\.current/)
   assert.match(systemDemoScreen, /confirmAppAction/)
   assert.match(systemDemoScreen, /cleanupDemoData/)
-  assert.match(systemDemoScreen, /demo_run_id/)
+  assert.match(systemDemoScreen, /removeDemoData\(run\.id\)/)
+  assert.match(systemDemoScreen, /formatDateTimeUtc7\(run.started_at\)/)
+  assert.doesNotMatch(systemDemoScreen, />\{run\.id\}</)
   assert.match(systemDemoScreen, /Xem báo giá/)
 })
 

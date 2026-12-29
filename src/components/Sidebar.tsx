@@ -3,12 +3,11 @@ import {
   DollarSign, BarChart2, Settings, Shield, ChevronRight,
   ChevronDown, Box, Users, Truck, Tag, Layers, ArrowLeftRight,
   ClipboardList, FileText, Receipt, CreditCard, UserCog,
-  KeyRound, ScrollText, Building2, BookOpen, PlayCircle,
+  KeyRound, ScrollText, Boxes, X, BookOpen, PlayCircle,
 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useAuth } from "../contexts/AuthContext"
 import { useLang } from "../i18n/LangContext"
-import { isScreenFeatureEnabled } from "../lib/features"
 
 type NavChild = { id: string; labelKey: string; icon: React.ReactNode }
 type NavItem = { id: string; labelKey: string; icon: React.ReactNode; children?: NavChild[] }
@@ -81,106 +80,56 @@ interface SidebarProps {
   active: string
   onNavigate: (id: string) => void
   collapsed: boolean
-  showSystemDemo?: boolean
+  canAccess: (screen: string) => boolean
+  onExpand: () => void
+  onClose?: () => void
 }
 
-export default function Sidebar({ active, onNavigate, collapsed, showSystemDemo = false }: SidebarProps) {
+export default function Sidebar({ active, onNavigate, collapsed, canAccess, onExpand, onClose }: SidebarProps) {
   const { t, lang } = useLang()
-  const { profile, can } = useAuth()
-  const role = String(profile?.role ?? "staff").toLowerCase()
-
-  const screenToModule: Record<string, string> = {
-    dashboard: "Dashboard",
-    "user-guide": "Dashboard",
-    products: "Master Data",
-    categories: "Master Data",
-    brands: "Master Data",
-    units: "Master Data",
-    warehouses: "Master Data",
-    customers: "Master Data",
-    suppliers: "Master Data",
-    "stock-balance": "Inventory",
-    "stock-ledger": "Inventory",
-    adjustment: "Inventory",
-    transfer: "Inventory",
-    "purchase-orders": "Purchase",
-    "goods-receipt": "Purchase",
-    "purchase-return": "Purchase",
-    "supplier-payment": "Purchase",
-    quotations: "Sales",
-    "sales-orders": "Sales",
-    delivery: "Sales",
-    invoices: "Sales",
-    "customer-receipt": "Sales",
-    receivable: "Finance",
-    payable: "Finance",
-    cashbook: "Finance",
-    reports: "Reports",
-    users: "Administration",
-    roles: "Administration",
-    "audit-logs": "Administration",
-    settings: "Administration",
-    notifications: "Dashboard",
-    "system-demo": "Dashboard",
-  }
-  const canAccess = (screen: string) => {
-    if (!isScreenFeatureEnabled(screen)) return false
-    if (!profile) return true
-    if (screen === "system-demo") return showSystemDemo
-    if (role === "admin") return true
-    if (["dashboard", "user-guide", "notifications", "settings"].includes(screen)) return true
-
-    const module = screenToModule[screen]
-    if (!module) return false
-
-    return can(module, "view")
-  }
-
+  const { profile } = useAuth()
   const navItemsFiltered = navItems.filter(item => {
-    if (item.id === "system-demo" && !showSystemDemo) return false
     if (!item.children) return canAccess(item.id)
     const visibleChildren = item.children.filter(child => canAccess(child.id))
     return visibleChildren.length > 0
   })
 
-  // Auto-expand parent of active child
-  const getInitialExpanded = () => {
-    const state: Record<string, boolean> = {}
-    navItems.forEach(item => {
-      if (item.children) {
-        state[item.id] = item.children.some(c => c.id === active)
-      }
-    })
-    // Default: always show masterdata open
-    if (!state.masterdata) state.masterdata = true
-    return state
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    const parent = navItems.find(item => item.children?.some(child => child.id === active))
+    if (parent) setExpanded(prev => ({ ...prev, [parent.id]: true }))
+  }, [active])
+
+  const toggle = (id: string) => {
+    if (collapsed) onExpand()
+    setExpanded(prev => ({ ...prev, [id]: collapsed || !prev[id] }))
   }
-
-  const [expanded, setExpanded] = useState<Record<string, boolean>>(getInitialExpanded)
-
-  const toggle = (id: string) => setExpanded(prev => ({ ...prev, [id]: !prev[id] }))
   const isChildActive = (item: NavItem) => item.children?.some(c => c.id === active) ?? false
 
   return (
     <aside
-      className="flex flex-col border-r bg-white transition-all duration-200 flex-shrink-0"
-      style={{ width: collapsed ? 52 : 236, minHeight: "100vh", borderColor: "var(--sidebar-border)" }}
+      className="app-nav flex h-full max-w-full flex-col border-r bg-white transition-[width] duration-200 flex-shrink-0"
+      style={{ width: collapsed ? 60 : onClose ? 304 : 236, borderColor: "var(--sidebar-border)" }}
     >
       {/* Logo */}
-      <div className="flex items-center gap-2.5 px-3 border-b flex-shrink-0" style={{ height: 52, borderColor: "var(--border)" }}>
-        <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center flex-shrink-0">
-          <Building2 size={14} color="white" />
+      <div className="flex items-center gap-2.5 px-3 border-b flex-shrink-0" style={{ height: 60, borderColor: "var(--border)" }}>
+        <div className="w-8 h-8 rounded-xl bg-blue-600 shadow-sm flex items-center justify-center flex-shrink-0">
+          <Boxes size={20} color="white" />
         </div>
         {!collapsed && (
           <div className="min-w-0">
             <div className="text-sm font-bold text-slate-900 leading-none">WarehouseOS</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Enterprise Edition</div>
+            <div className="text-[11px] text-slate-500 mt-1">{lang === "vi" ? "Quản lý kho" : "Inventory management"}</div>
           </div>
+        )}
+        {onClose && (
+          <button onClick={onClose} aria-label={lang === "vi" ? "Đóng menu" : "Close menu"}
+            className="ml-auto grid size-10 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={19} /></button>
         )}
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 py-2 overflow-y-auto overflow-x-hidden">
+      <nav className="flex-1 space-y-0.5 p-2.5 overflow-y-auto overflow-x-hidden">
         {navItemsFiltered.map(item => {
           const hasChildren = !!item.children
           const visibleChildren = item.children?.filter(child => canAccess(child.id)) ?? []
@@ -192,13 +141,15 @@ export default function Sidebar({ active, onNavigate, collapsed, showSystemDemo 
             <div key={item.id}>
               <button
                 onClick={() => hasChildren ? toggle(item.id) : onNavigate(item.id)}
-                className={`w-full flex items-center gap-2.5 mx-1 h-8 rounded-md text-left transition-colors text-xs
+                className={`w-full flex items-center gap-2.5 min-h-11 min-[900px]:min-h-10 rounded-lg text-left transition-colors text-[13px] font-medium
                   ${selfActive && !hasChildren ? "bg-blue-50 text-blue-700 font-semibold" : ""}
                   ${childActive && hasChildren ? "text-blue-700 font-semibold" : ""}
                   ${!selfActive && !childActive ? "text-slate-600 hover:bg-slate-50 hover:text-slate-900" : ""}
                   ${collapsed ? "justify-center px-0" : "px-2.5"}
                 `}
-                style={{ width: collapsed ? 40 : "calc(100% - 8px)" }}
+                aria-expanded={hasChildren ? !collapsed && !!isExpanded : undefined}
+                aria-current={selfActive ? "page" : undefined}
+                aria-label={t(item.labelKey as any)}
                 title={collapsed ? t(item.labelKey as any) : undefined}
               >
                 <span className={`flex-shrink-0 ${selfActive || childActive ? "text-blue-600" : ""}`}>{item.icon}</span>
@@ -215,13 +166,14 @@ export default function Sidebar({ active, onNavigate, collapsed, showSystemDemo 
               </button>
 
               {hasChildren && isExpanded && !collapsed && (
-                <div className="ml-5 mt-0.5 mb-1 border-l pl-2.5" style={{ borderColor: "#e2e8f0" }}>
+                <div className="ml-4 my-1 border-l pl-2" style={{ borderColor: "var(--border)" }}>
                   {visibleChildren.map(child => (
                     <button
                       key={child.id}
+                      aria-current={active === child.id ? "page" : undefined}
                       onClick={() => onNavigate(child.id)}
-                      className={`w-full flex items-center gap-2 h-7 px-2 rounded-md text-left text-[11px] transition-colors
-                        ${active === child.id ? "bg-blue-50 text-blue-700 font-semibold" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"}
+                      className={`w-full flex items-center gap-2 min-h-11 min-[900px]:min-h-9 px-2 rounded-lg text-left text-[13px] transition-colors
+                        ${active === child.id ? "bg-blue-50 text-blue-700 font-semibold" : "text-slate-600 hover:bg-slate-50 hover:text-slate-800"}
                       `}
                     >
                       <span className={active === child.id ? "text-blue-500" : "text-slate-400"}>{child.icon}</span>

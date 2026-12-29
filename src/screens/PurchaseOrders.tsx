@@ -1,3 +1,4 @@
+import { displayLabel } from "../lib/displayLabel"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertCircle, Check, CheckCircle, Download, FileDown, FileSpreadsheet, Plus, Printer, RefreshCw, Search, Trash2, Upload, X, XCircle } from "lucide-react"
 import StatusBadge from "../components/StatusBadge"
@@ -103,7 +104,14 @@ export default function PurchaseOrders() {
     ])
     const error = orderResult.error ?? productResult.error ?? supplierResult.error ?? warehouseResult.error
     if (error) showToast(error.message ?? String(error), false)
-    setOrders(orderResult.data ?? [])
+    const warehouseById = new Map((warehouseResult.data ?? []).map(row => [row.id, row.name]))
+    const supplierById = new Map((supplierResult.data ?? []).map(row => [row.id, row.name]))
+    setOrders((orderResult.data ?? []).map(row => ({
+      ...row,
+      warehouse_name: displayLabel(row.warehouse_name, warehouseById.get(row.warehouse_id), row.warehouse),
+      supplier_name: displayLabel(row.supplier_name, supplierById.get(row.supplier_id), row.supplier),
+      created_by: displayLabel(row.created_by, row.createdBy) || "—",
+    })))
     setProducts(productResult.data ?? [])
     setSuppliers(supplierResult.data ?? [])
     setWarehouses(warehouseResult.data ?? [])

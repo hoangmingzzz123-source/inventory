@@ -1,3 +1,4 @@
+import { displayLabel } from "./displayLabel"
 import { saveExcelWorkbook } from "./excelUtils"
 import { formatVnd } from "./numberFormat"
 import type { CompanySettings } from "./companySettings"
@@ -81,7 +82,7 @@ type BuildRenderModelInput = {
 export function buildQuotationRenderModel(input: BuildRenderModelInput): QuotationRenderModel {
   return {
     quotationId: input.id,
-    quotationNumber: input.quotationNumber || input.id || "BẢN NHÁP",
+    quotationNumber: displayLabel(input.quotationNumber) || "BẢN NHÁP",
     quotationVersion: Number(input.version ?? 0),
     title: input.title || "BẢNG BÁO GIÁ KIÊM XÁC NHẬN ĐẶT HÀNG",
     date: input.date,
@@ -277,7 +278,7 @@ export function renderQuotationHtml(model: QuotationRenderModel, logoUrl = "") {
 }
 
 function quotationFileName(model: QuotationRenderModel, extension: string) {
-  const base = (model.quotationNumber || model.quotationId || "quotation").replace(/[^a-z0-9_-]+/gi, "-")
+  const base = (displayLabel(model.quotationNumber) || "quotation").replace(/[^a-z0-9_-]+/gi, "-")
   return `${base}.${extension}`
 }
 

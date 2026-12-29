@@ -1,3 +1,4 @@
+import { auditSummary, displayLabel } from "../lib/displayLabel"
 import { Edit, Plus, Search, Download, RefreshCw, MoreHorizontal, X, Check, Printer, ArrowRight, AlertTriangle, TrendingUp, TrendingDown, BarChart2, Package, Truck, CreditCard, DollarSign, BookOpen, ArrowLeftRight, Upload, FileDown, FileSpreadsheet, ShoppingCart, Layers, Trash2 } from "lucide-react"
 import { useState, useRef, useEffect, useCallback } from "react"
 import StatusBadge from "../components/StatusBadge"
@@ -363,7 +364,7 @@ export function Toolbar({ onSearch, search, onCreate, createLabel, onImport, onI
   const [showImport, setShowImport] = useState(false)
   return (
     <>
-      <div className="flex items-center gap-2 px-5 py-2.5 bg-white border-b flex-shrink-0 flex-wrap gap-y-2" style={{ borderColor: "var(--border)" }}>
+      <div className="list-tools flex items-center gap-2 px-5 py-2.5 bg-white border-b flex-shrink-0 flex-wrap gap-y-2" style={{ borderColor: "var(--border)" }}>
         {onCreate && (
           <button onClick={onCreate} className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors">
             <Plus size={13} /> {createLabel ?? t("create")}
@@ -406,7 +407,7 @@ export function Toolbar({ onSearch, search, onCreate, createLabel, onImport, onI
             <input value={search ?? ""} onChange={e => onSearch(e.target.value)} placeholder={t("searchPlaceholder")} className="h-8 pl-8 pr-3 rounded-lg border text-xs outline-none focus:ring-2 focus:ring-blue-500/20 w-52" style={{ borderColor: "var(--border)" }} />
           </div>
         )}
-        {onRefresh && <button onClick={onRefresh} className="w-8 h-8 flex items-center justify-center rounded-lg border text-slate-500 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
+        {onRefresh && <button aria-label={lang === "vi" ? "Làm mới" : "Refresh"} onClick={onRefresh} className="w-8 h-8 flex items-center justify-center rounded-lg border text-slate-500 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
           <RefreshCw size={13} />
         </button>}
       </div>
@@ -1628,9 +1629,12 @@ export function AuditLogs() {
   useEffect(() => {
     if (isDemo) setDataList(auditLogs)
     else fetchAuditEvents({ isDemo, orgId: profile?.org_id }).then(result => {
-      setDataList((result.data ?? []).map((row: any) => ({ entity: row.entity, action: row.action, field: row.entity_ref ?? "", oldVal: row.old_value ? JSON.stringify(row.old_value) : "", newVal: row.new_value ? JSON.stringify(row.new_value) : "", user: row.actor_id ?? "System", time: row.created_at })))
+      setDataList((result.data ?? []).map((row: any) => ({ entity: row.entity, action: row.action, field: displayLabel(row.entity_ref, auditSummary(row.new_value), auditSummary(row.old_value)) || "—",
+        oldVal: row.old_value ? JSON.stringify(row.old_value) : "", newVal: row.new_value ? JSON.stringify(row.new_value) : "",
+        oldLabel: auditSummary(row.old_value), newLabel: auditSummary(row.new_value),
+        user: row.actor_name || (row.actor_id ? (lang === "vi" ? "Không rõ người thao tác" : "Unknown user") : (lang === "vi" ? "Hệ thống" : "System")), time: row.created_at })))
     })
-  }, [isDemo, profile])
+  }, [isDemo, profile, lang])
 
   const filtered = dataList.filter(log => search === "" || log.entity.toLowerCase().includes(search.toLowerCase()) || log.user.toLowerCase().includes(search.toLowerCase()))
   const heads = lang === "vi"
@@ -1663,8 +1667,8 @@ export function AuditLogs() {
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-slate-600">{log.field}</td>
-                <td className="px-4 py-2.5 mono text-slate-400 line-through">{log.oldVal}</td>
-                <td className="px-4 py-2.5 mono font-medium text-slate-800">{log.newVal}</td>
+                <td className="px-4 py-2.5 mono text-slate-400 line-through">{isDemo ? log.oldVal : log.oldVal ? <details className="max-w-64"><summary className="cursor-pointer">{log.oldLabel || (lang === "vi" ? "Xem chi tiết" : "Details")}</summary><code className="break-all">{log.oldVal}</code></details> : "—"}</td>
+                <td className="px-4 py-2.5 mono font-medium text-slate-800">{isDemo ? log.newVal : log.newVal ? <details className="max-w-64"><summary className="cursor-pointer">{log.newLabel || (lang === "vi" ? "Xem chi tiết" : "Details")}</summary><code className="break-all">{log.newVal}</code></details> : "—"}</td>
                 <td className="px-4 py-2.5 text-blue-600 font-medium">{log.user}</td>
                 <td className="px-4 py-2.5 mono text-slate-400 whitespace-nowrap text-[10px]">{formatDateTimeUtc7(log.time)}</td>
               </tr>
@@ -2526,7 +2530,7 @@ function buildReportData(key: string, lang: string, live?: LiveReportContext): R
   }
   if (live && (key === "Doanh thu theo nhân viên" || key === "Sales by Employee")) {
     const grouped = live.salesOrders.filter(row => activeDocument(row)).reduce<Record<string, { name: string; orders: number; revenue: number }>>((result, row) => {
-      const name = String(row.created_by ?? row.createdBy ?? (vi ? "Không xác định" : "Unknown"))
+      const name = displayLabel(row.created_by, row.createdBy) || (vi ? "Không xác định" : "Unknown")
       result[name] ??= { name, orders: 0, revenue: 0 }
       result[name].orders += 1
       result[name].revenue += Number(row.total ?? 0)
@@ -3396,7 +3400,7 @@ export function Invoices() {
         onPrint={can("Sales", "export") ? () => printTable("invoices", heads.slice(0, -1), invoices.map(inv => [inv.id, inv.so, inv.customer, inv.amount, inv.tax, inv.total, inv.status, inv.date])) : undefined}
       />
       {error && <div className="border-b border-red-200 bg-red-50 px-5 py-2 text-xs text-red-700">{error}</div>}
-      <div className="grid grid-cols-4 gap-3 px-5 py-3 bg-white border-b flex-shrink-0" style={{ borderColor: "var(--border)" }}>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-3 py-3 bg-white border-b flex-shrink-0" style={{ borderColor: "var(--border)" }}>
         {[
           { l: lang === "vi" ? "Tổng doanh thu" : "Total Revenue", v: money(totalRevenue), c: "text-blue-700" },
           { l: lang === "vi" ? "Đã thanh toán" : "Paid", v: money(totalPaid), c: "text-emerald-600" },

@@ -1,3 +1,4 @@
+import { displayLabel } from "../lib/displayLabel"
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { Plus, Download, Check, X, FileText, Save, Info, Edit, Trash2, Send, Ban, PackageCheck, Truck, ExternalLink, Star, RefreshCw, Eye } from "lucide-react"
 import { useLang } from "../i18n/LangContext"
@@ -280,7 +281,7 @@ function QuotationReferencePanel({
           <span className="text-slate-500">{vi ? "Lãi tham chiếu" : "Reference margin"}</span><b>{record.marginPct == null ? "—" : `${fmt(Number(record.marginPct))}%`}</b>
           <span className="text-slate-500">VAT</span><b>{fmt(Number(record.vatPct ?? 0))}%</b>
           <span className="text-slate-500">{vi ? "Báo giá" : "Quotation"}</span>
-          <ReferenceLink screen="quotations" value={record.quotationId} label={record.quotationLabel || (vi ? "Mở báo giá" : "Open quotation")} exactId />
+          <ReferenceLink screen="quotations" value={record.quotationId} label={displayLabel(record.quotationLabel) || (vi ? "Mở báo giá" : "Open quotation")} exactId />
         </> : <>
           <span className="text-slate-500">{vi ? "Nhà cung cấp" : "Supplier"}</span>
           <ReferenceLink screen="suppliers" value={record.supplierName || record.supplierId} label={record.supplierName || record.supplierId} />
@@ -375,7 +376,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
   const [customerId, setCustomerId] = useState(initialData?.customer_id || "")
   const [selectedCustomer, setSelectedCustomer] = useState<QuotationLookupOption | null>(initialData?.customer_id ? {
     value: initialData.customer_id,
-    label: initialData.customer_name || initialData.customer_id,
+    label: displayLabel(initialData.customer_name),
     name: initialData.customer_name || "",
     representative: initialData.customer_representative || "",
     address: initialData.customer_address || "",
@@ -400,7 +401,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
   const [warehouseId, setWarehouseId] = useState(initialData?.warehouse_id || "")
   const [selectedWarehouse, setSelectedWarehouse] = useState<QuotationLookupOption | null>(initialData?.warehouse_id ? {
     value: initialData.warehouse_id,
-    label: initialData.warehouse_name || initialData.warehouse_id,
+    label: displayLabel(initialData.warehouse_name),
   } : null)
   
   const [items, setItems] = useState<any[]>(initialData?.items?.length
@@ -769,7 +770,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
       date,
       validUntil,
       project,
-      salesperson: initialData?.created_by || profile?.full_name || profile?.email || "",
+      salesperson: initialData ? displayLabel(initialData.created_by) : displayLabel(profile?.full_name, profile?.email),
       salespersonPhone,
       company: companyResult.data,
       customer: { ...customer, ...customerResult.data, name: customerResult.data?.name || customer.label },
@@ -840,7 +841,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
 
   return (
     <div className="absolute inset-0 bg-slate-50 z-20 flex flex-col">
-      <div className="flex items-center justify-between px-5 py-3 border-b bg-white" style={{ borderColor: "var(--border)" }}>
+      <div className="flex flex-wrap gap-2 items-center justify-between px-3 py-3 border-b bg-white" style={{ borderColor: "var(--border)" }}>
         <h2 className="text-base font-semibold">{vi ? (mode === "create" ? "Tạo báo giá mới" : mode === "edit" ? "Sửa báo giá" : "Chi tiết báo giá") : (mode === "create" ? "New Quotation" : mode === "edit" ? "Edit Quotation" : "Quotation Details")}</h2>
         <div className="flex items-center gap-2">
           <button onClick={() => void openPreview()} className="flex h-8 items-center gap-1 rounded-lg border px-3 text-xs text-slate-600 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
@@ -850,12 +851,12 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
         </div>
       </div>
       
-      <div className="flex-1 flex overflow-hidden">
+      <div className="quote-body flex-1 flex overflow-hidden">
         {/* Main Panel */}
-        <div className="flex-1 flex flex-col overflow-auto bg-white m-4 rounded-xl border shadow-sm" style={{ borderColor: "var(--border)" }}>
+        <div className="quote-main min-w-0 flex-1 flex flex-col overflow-auto bg-white m-4 rounded-xl border shadow-sm" style={{ borderColor: "var(--border)" }}>
           <div className="p-5 border-b space-y-4" style={{ borderColor: "var(--border)" }}>
-            <div className="grid grid-cols-4 gap-4">
-              <div className="col-span-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">{vi ? "Khách hàng *" : "Customer *"}</label>
                 <AsyncPaginatedSelect
                   value={customerId}
@@ -863,7 +864,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                   onChange={(nextValue, option) => { setCustomerId(nextValue); setSelectedCustomer(option) }}
                   loadPage={loadCustomers}
                   disabled={isView}
-                  placeholder={vi ? "-- Chọn khách hàng --" : "-- Select customer --"}
+                  placeholder={isView && displayLabel(initialData?.customer_name) || (vi ? "Chưa chọn khách hàng" : "No customer selected")}
                   searchPlaceholder={vi ? "Tìm theo mã, tên, SĐT hoặc email..." : "Search code, name, phone, or email..."}
                   emptyText={vi ? "Không có khách hàng phù hợp" : "No matching customer"}
                   loadingText={vi ? "Đang tải khách hàng..." : "Loading customers..."}
@@ -896,7 +897,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                   onChange={(nextValue, option) => { setSelectedWarehouse(option); void handleWarehouseChange(nextValue) }}
                   loadPage={loadWarehouses}
                   disabled={isView}
-                  placeholder={vi ? "-- Chọn kho --" : "-- Select warehouse --"}
+                  placeholder={vi ? "Chưa chọn kho" : "No warehouse selected"}
                   searchPlaceholder={vi ? "Tìm mã hoặc tên kho..." : "Search warehouse code or name..."}
                   emptyText={vi ? "Không có kho phù hợp" : "No matching warehouse"}
                   loadingText={vi ? "Đang tải kho..." : "Loading warehouses..."}
@@ -909,17 +910,17 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">{vi ? "SĐT nhân viên báo giá" : "Salesperson phone"}</label>
                 <input disabled={isView} value={salespersonPhone} onChange={event => setSalespersonPhone(event.target.value)} className="h-9 w-full rounded-lg border px-3 text-sm outline-none disabled:bg-slate-50" style={{ borderColor: "var(--border)" }} />
               </div>
-              <div className="col-span-4">
+              <div className="min-w-0">
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">{vi ? "Ghi chú" : "Notes"}</label>
                 <input disabled={isView} type="text" value={notes} onChange={e => setNotes(e.target.value)} placeholder={vi ? "Nhập ghi chú..." : "Notes..."} className="w-full h-9 px-3 rounded-lg border text-sm outline-none disabled:bg-slate-50" style={{ borderColor: "var(--border)" }} />
               </div>
             </div>
           </div>
           
-          <div className="flex-1 p-5 overflow-auto">
+          <div className="shrink-0 p-3 sm:p-5">
             <label className="block text-[11px] font-medium text-slate-500 mb-2">{vi ? "Danh mục khách hàng yêu cầu *" : "Requested categories *"}</label>
-            <div className="border rounded-lg overflow-hidden" style={{ borderColor: "var(--border)" }}>
-              <table className="w-full text-sm text-left">
+            <div className="border rounded-lg overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+              <table className="w-full min-w-[920px] text-sm text-left">
                 <thead className="bg-slate-50 border-b" style={{ borderColor: "var(--border)" }}>
                   <tr>
                     <th className="py-2.5 px-3 font-medium text-slate-600 w-[220px]">{vi ? "Danh mục" : "Category"}</th>
@@ -939,7 +940,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                       <td className="py-2 px-3">
                         <AsyncPaginatedSelect
                           value={it.category_id ?? ""}
-                          selectedOption={it.category_id ? { value: it.category_id, label: it.category_name || it.category_id } : null}
+                          selectedOption={it.category_id ? { value: it.category_id, label: displayLabel(it.category_name) } : null}
                           onChange={(nextValue, option) => void handleCategoryChange(it.id, nextValue, option)}
                           loadPage={loadCategories}
                           disabled={isView}
@@ -1050,7 +1051,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
             </details>
           </div>
           
-          <div className="p-4 border-t flex justify-end gap-2 bg-slate-50" style={{ borderColor: "var(--border)" }}>
+          <div className="p-3 border-t flex flex-wrap justify-end gap-2 bg-slate-50" style={{ borderColor: "var(--border)" }}>
             <button onClick={onClose} className="h-8 px-4 rounded-lg border text-xs text-slate-600 hover:bg-white" style={{ borderColor: "var(--border)" }}>
               {isView ? (vi ? "Đóng" : "Close") : (vi ? "Hủy" : "Cancel")}
             </button>
@@ -1108,7 +1109,7 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                   const reservation = String(allocation.reservation_status ?? "").toUpperCase()
                   return <div key={allocation.id ?? `${allocation.product_id}-${allocation.source_type}`} className="rounded-lg border bg-white p-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
-                      <div><div className="font-semibold text-slate-900">{product?.name ?? allocation.product_name ?? allocation.product_id}</div><div className="mt-0.5 text-[10px] text-slate-400 mono">{product?.sku ?? allocation.sku ?? ""}</div></div>
+                      <div><div className="font-semibold text-slate-900">{displayLabel(product?.name, allocation.product_name, allocation.sku) || (vi ? "Sản phẩm không khả dụng" : "Unavailable product")}</div><div className="mt-0.5 text-[10px] text-slate-400 mono">{product?.sku ?? allocation.sku ?? ""}</div></div>
                       <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${allocation.source_type === "NEW_STOCK" ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"}`}>{allocationSourceLabel(allocation.source_type, vi)}</span>
                     </div>
                     <div className="mt-2 flex justify-between border-t pt-2"><span className="text-slate-500">{vi ? "Số lượng" : "Quantity"}</span><b>{fmt(Number(allocation.qty))}</b></div>
@@ -1149,8 +1150,9 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
   )
 }
 
-function QuotationAllocationModal({ quotationId, onLoadLookup, vi, isDemo, orgId, onClose, onComplete }: {
+function QuotationAllocationModal({ quotationNumber, quotationId, onLoadLookup, vi, isDemo, orgId, onClose, onComplete }: {
   quotationId: string
+  quotationNumber?: string
   onLoadLookup: QuotationLookupLoader
   vi: boolean
   isDemo: boolean
@@ -1276,7 +1278,7 @@ function QuotationAllocationModal({ quotationId, onLoadLookup, vi, isDemo, orgId
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4" onClick={() => !submitting && onClose()}>
     <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={event => event.stopPropagation()}>
       <div className="flex items-center justify-between border-b px-5 py-4">
-        <div><h2 className="text-base font-semibold">{vi ? "Phân bổ SKU cho báo giá" : "Allocate quotation SKUs"}</h2><p className="mt-1 text-xs text-slate-500">{quotationId}{context ? ` · ${context.quotation.warehouse_name}` : ""}</p></div>
+        <div><h2 className="text-base font-semibold">{vi ? "Phân bổ SKU cho báo giá" : "Allocate quotation SKUs"}</h2><p className="mt-1 text-xs text-slate-500">{[displayLabel(quotationNumber) || (vi ? "Chưa cấp số" : "Number pending"), displayLabel(context?.quotation.warehouse_name)].filter(Boolean).join(" · ")}</p></div>
         <button disabled={submitting} onClick={onClose} className="rounded-lg p-2 hover:bg-slate-100"><X size={16} /></button>
       </div>
       <div className="flex-1 overflow-auto bg-slate-50 p-5">
@@ -1699,7 +1701,7 @@ export default function Quotations() {
       {showCreate && <QuotationForm canExport={can("Sales", "export")} onClose={() => setShowCreate(false)} vi={vi} mode="create" onSave={handleSave} onLoadLookup={loadLookupPage} onLookupProducts={lookupProductsForCategory} onLoadReference={loadQuotationReference} onLoadReferencePage={loadQuotationReferencePage} />}
       {editingItem && <QuotationForm canExport={can("Sales", "export")} onClose={() => setEditingItem(null)} vi={vi} mode="edit" initialData={editingItem} onSave={handleSave} onLoadLookup={loadLookupPage} onLookupProducts={lookupProductsForCategory} onLoadReference={loadQuotationReference} onLoadReferencePage={loadQuotationReferencePage} />}
       {viewingItem && <QuotationForm canExport={can("Sales", "export")} onClose={() => setViewingItem(null)} vi={vi} mode="view" initialData={viewingItem} onLoadLookup={loadLookupPage} onLookupProducts={lookupProductsForCategory} onLoadReference={loadQuotationReference} onLoadReferencePage={loadQuotationReferencePage} />}
-      {allocationQuotationId && <QuotationAllocationModal quotationId={allocationQuotationId} onLoadLookup={loadLookupPage} vi={vi} isDemo={isDemo} orgId={profile?.org_id} onClose={() => setAllocationQuotationId(null)} onComplete={() => { setAllocationQuotationId(null); void refreshQuotations() }} />}
+      {allocationQuotationId && <QuotationAllocationModal quotationId={allocationQuotationId} quotationNumber={data.find(q => q.id === allocationQuotationId)?.quotation_number} onLoadLookup={loadLookupPage} vi={vi} isDemo={isDemo} orgId={profile?.org_id} onClose={() => setAllocationQuotationId(null)} onComplete={() => { setAllocationQuotationId(null); void refreshQuotations() }} />}
     </div>
   )
 }

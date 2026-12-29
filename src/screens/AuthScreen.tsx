@@ -86,7 +86,7 @@ export default function AuthScreen() {
   return (
     <div className="min-h-screen flex" style={{ background: "var(--background)" }}>
       {/* Left — branding */}
-      <div className="hidden lg:flex flex-col justify-between w-[420px] flex-shrink-0 bg-blue-700 text-white p-10">
+      <div className="hidden lg:flex flex-col justify-between w-[420px] flex-shrink-0 brand-band text-white p-10">
         <div>
           <div className="flex items-center gap-2.5 mb-12">
             <div className="w-9 h-9 bg-white/20 rounded-xl flex items-center justify-center">
@@ -131,7 +131,7 @@ export default function AuthScreen() {
 
       {/* Right — form */}
       <div className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-[400px]">
+        <div className="w-full max-w-[446px] rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8 enter-panel">
           {/* Logo mobile */}
           <div className="flex items-center gap-2 mb-8 lg:hidden">
             <div className="w-8 h-8 bg-blue-600 rounded-xl flex items-center justify-center">
@@ -148,7 +148,7 @@ export default function AuthScreen() {
               <button
                 key={m}
                 onClick={() => switchMode(m)}
-                className={`flex-1 h-8 rounded-lg text-sm font-medium transition-all ${
+                className={`flex-1 h-10 rounded-lg text-sm font-medium transition-all ${
                   mode === m
                     ? "bg-white shadow text-slate-900"
                     : "text-slate-500 hover:text-slate-700"
@@ -166,7 +166,7 @@ export default function AuthScreen() {
                 ? "Tham gia tổ chức"
                 : "Tạo tài khoản mới"}
           </h2>
-          <p className="text-sm text-slate-400 mb-6">
+          <p className="text-sm text-slate-500 mb-6">
             {mode === "login"
               ? "Đăng nhập vào hệ thống quản lý kho."
               : inviteToken
@@ -196,31 +196,31 @@ export default function AuthScreen() {
             {mode === "signup" && (
               <>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  <label htmlFor="auth-fullName" className="block text-xs font-medium text-slate-600 mb-1.5">
                     Họ và tên *
                   </label>
                   <input
                     type="text"
                     required
-                    value={fullName}
+                    id="auth-fullName" autoComplete="name" value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Nguyễn Văn A"
-                    className="w-full h-10 px-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
+                    className="w-full h-11 px-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
                     style={{ borderColor: "#e2e8f0" }}
                   />
                 </div>
                 {!inviteToken && (
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                    <label htmlFor="auth-orgName" className="block text-xs font-medium text-slate-600 mb-1.5">
                       Tên công ty / Tổ chức *
                     </label>
                     <input
                       type="text"
                       required
-                      value={orgName}
+                      id="auth-orgName" autoComplete="organization" value={orgName}
                       onChange={(e) => setOrgName(e.target.value)}
                       placeholder="Công ty TNHH ABC"
-                      className="w-full h-10 px-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
+                      className="w-full h-11 px-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
                       style={{ borderColor: "#e2e8f0" }}
                     />
                   </div>
@@ -229,38 +229,39 @@ export default function AuthScreen() {
             )}
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+              <label htmlFor="auth-email" className="block text-xs font-medium text-slate-600 mb-1.5">
                 Email *
               </label>
               <input
                 type="email"
                 required
-                value={email}
+                id="auth-email" autoComplete="email" value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@company.com"
-                className="w-full h-10 px-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
+                className="w-full h-11 px-3 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
                 style={{ borderColor: "#e2e8f0" }}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+              <label htmlFor="auth-password" className="block text-xs font-medium text-slate-600 mb-1.5">
                 Mật khẩu *
               </label>
               <div className="relative">
                 <input
                   type={showPw ? "text" : "password"}
                   required
-                  value={password}
+                  id="auth-password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={
                     mode === "signup" ? "Tối thiểu 6 ký tự" : "••••••••"
                   }
-                  className="w-full h-10 pl-3 pr-10 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
+                  className="w-full h-11 pl-3 pr-10 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 bg-white"
                   style={{ borderColor: "#e2e8f0" }}
                 />
                 <button
                   type="button"
+                  aria-label={showPw ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                   onClick={() => setShowPw((v) => !v)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
@@ -272,7 +273,7 @@ export default function AuthScreen() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full h-10 rounded-xl bg-blue-600 text-white text-sm font-medium flex items-center justify-center gap-2 hover:bg-blue-700 disabled:opacity-60 transition-colors mt-2"
+              className="w-full h-11 rounded-xl bg-blue-600 text-white text-sm font-medium flex items-center justify-center gap-2 hover:bg-blue-700 disabled:opacity-60 transition-colors mt-2"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : null}
               {loading

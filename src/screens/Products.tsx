@@ -1,3 +1,4 @@
+import { displayLabel } from "../lib/displayLabel"
 import { useState, useRef, useEffect, useCallback } from "react"
 import {
   Plus, Search, Download, Upload, Printer, RefreshCw, MoreHorizontal,
@@ -192,7 +193,17 @@ const productImages: Record<string, string> = {
   Power:    "https://images.unsplash.com/photo-1619698573563-97ba3c0e0f7e?w=400&q=80",
   default:  "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=400&q=80",
 }
-function getImg(cat: string) { return productImages[cat] ?? productImages.default }
+function ProductImage({ category, name }: { category: string; name: string }) {
+  const [failed, setFailed] = useState("")
+  const url = productImages[category]
+  if (!url || url === failed) return (
+    <span className="grid h-full w-full place-items-center bg-gradient-to-br from-blue-500/10 to-cyan-500/10 text-blue-500">
+      <Package className="size-1/3 max-h-12 max-w-12" aria-hidden />
+    </span>
+  )
+  return <img src={url} alt={name} loading="lazy" onError={() => setFailed(url)}
+    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+}
 
 type Product = typeof initialProducts[0]
 
@@ -259,7 +270,7 @@ function ProductFormModal({ editingProduct, form, setForm, loadCategories, loadB
           <div className="flex items-center gap-4">
             <div className="w-20 h-20 rounded-xl border-2 border-dashed flex flex-col items-center justify-center text-slate-300 cursor-pointer hover:border-blue-400 hover:text-blue-400 transition-colors overflow-hidden" style={{ borderColor: "var(--border)" }}>
               {editingProduct ? (
-                <img src={getImg(editingProduct.category)} alt="" className="w-full h-full object-cover" />
+                <ProductImage category={editingProduct.category} name={editingProduct.name} />
               ) : (
                 <><Package size={20} /><span className="text-[9px] mt-1">{lang === "vi" ? "Thêm ảnh" : "Add Image"}</span></>
               )}
@@ -267,7 +278,7 @@ function ProductFormModal({ editingProduct, form, setForm, loadCategories, loadB
             {!editingProduct && Number(form.qty) > 0 && (
               <div className="mt-3">
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">{lang === "vi" ? "Kho nhập đầu kỳ *" : "Opening warehouse *"}</label>
-                <AsyncPaginatedSelect value={form.warehouseId} selectedOption={form.warehouseId ? { value: form.warehouseId, label: form.warehouseName || form.warehouseId } : null}
+                <AsyncPaginatedSelect value={form.warehouseId} selectedOption={form.warehouseId ? { value: form.warehouseId, label: displayLabel(form.warehouseName) } : null}
                   onChange={(value, option) => setForm(current => ({ ...current, warehouseId: value, warehouseName: option?.label ?? "" }))}
                   loadPage={loadWarehouses} pageSize={20} buttonClassName="h-8 text-xs"
                   placeholder={lang === "vi" ? "Chọn kho" : "Select warehouse"}
@@ -436,7 +447,7 @@ function ProductDetailModal({ product, onEdit, onDelete, onClose, canEdit, canDe
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex" onClick={e => e.stopPropagation()}>
         <div className="w-56 flex-shrink-0 bg-slate-50 relative">
-          <img src={getImg(product.category)} alt={product.name} className="w-full h-full object-cover" />
+          <ProductImage category={product.category} name={product.name} />
           <div className="absolute top-3 left-3"><StatusBadge status={product.status} /></div>
         </div>
         <div className="flex-1 flex flex-col min-w-0">
@@ -499,7 +510,7 @@ export default function Products() {
   const [page, setPage] = useState(1)
   const [filterStatus, setFilterStatus] = useState("all")
   const [filterCategory, setFilterCategory] = useState("")
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list")
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() => window.innerWidth < 640 ? "grid" : "list")
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
   const [detailProduct, setDetailProduct] = useState<Product | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
@@ -726,7 +737,7 @@ export default function Products() {
     : ["SKU", "Barcode", "Product Name", "Category", "Brand", "Unit", "Avg Cost", "Sell Price", "Qty", "Status", "Updated", ""]
 
   const makeActionMenu = (p: Product) => (
-    <div className="absolute right-0 top-8 z-30 bg-white border rounded-xl shadow-xl py-1 min-w-[150px]" style={{ borderColor: "var(--border)" }}>
+    <div className="absolute right-0 top-8 z-30 bg-white border rounded-xl shadow-xl py-1 w-36 max-w-[43vw]" style={{ borderColor: "var(--border)" }}>
       {[
         { show: true, icon: <Eye size={13} />, label: t("view"), onClick: () => { setDetailProduct(p); setActionRow(null) } },
         { show: can("Master Data", "update"), icon: <Edit size={13} />, label: t("edit"), onClick: () => openEdit(p) },
@@ -755,7 +766,7 @@ export default function Products() {
       )}
 
       {/* Toolbar */}
-      <div className="flex items-center gap-2 px-5 py-2.5 bg-white border-b flex-shrink-0 flex-wrap gap-y-2" style={{ borderColor: "var(--border)" }}>
+      <div className="list-tools flex items-center gap-2 px-5 py-2.5 bg-white border-b flex-shrink-0 flex-wrap gap-y-2" style={{ borderColor: "var(--border)" }}>
         {can("Master Data", "create") && <button onClick={openCreate} className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700">
           <Plus size={13} /> {t("create")}
         </button>}
@@ -813,7 +824,7 @@ export default function Products() {
             </button>
           ))}
         </div>
-        <button onClick={() => void refreshProducts()} className="w-8 h-8 flex items-center justify-center rounded-lg border text-slate-500 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
+        <button aria-label={lang === "vi" ? "Làm mới" : "Refresh"} onClick={() => void refreshProducts()} className="w-8 h-8 flex items-center justify-center rounded-lg border text-slate-500 hover:bg-slate-50" style={{ borderColor: "var(--border)" }}>
           <RefreshCw size={13} />
         </button>
       </div>
@@ -866,8 +877,7 @@ export default function Products() {
                   </td>
                   <td className="px-2 py-1.5">
                     <div className="w-9 h-9 rounded-lg overflow-hidden bg-slate-100">
-                      <img src={getImg(p.category)} alt={p.name} className="w-full h-full object-cover" loading="lazy"
-                        onError={e => { (e.target as HTMLImageElement).src = productImages.default }} />
+                      <ProductImage category={p.category} name={p.name} />
                     </div>
                   </td>
                   <td className="px-3 py-2 mono text-slate-600 whitespace-nowrap">{p.sku}</td>
@@ -900,12 +910,11 @@ export default function Products() {
             </tbody>
           </table>
         ) : (
-          <div className="p-5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+          <div className="p-3 sm:p-5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3">
             {paged.map(p => (
-              <div key={p.id} className="bg-white border rounded-xl overflow-hidden hover:shadow-md transition-all group flex flex-col" style={{ borderColor: "var(--border)" }}>
-                <div className="relative aspect-square bg-slate-50 overflow-hidden">
-                  <img src={getImg(p.category)} alt={p.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy"
-                    onError={e => { (e.target as HTMLImageElement).src = productImages.default }} />
+              <div key={p.id} className="min-w-0 bg-white border rounded-xl hover:shadow-md transition-all group flex flex-col" style={{ borderColor: "var(--border)" }}>
+                <div className="relative aspect-square bg-slate-50 rounded-t-xl">
+                  <div className="absolute inset-0 overflow-hidden rounded-t-xl"><ProductImage category={p.category} name={p.name} /></div>
                   <div className={`absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${p.qty === 0 ? "bg-red-500 text-white" : p.qty < 10 ? "bg-amber-400 text-white" : "bg-emerald-500 text-white"}`}>
                     {p.qty === 0 ? (lang === "vi" ? "Hết" : "Out") : p.qty}
                   </div>
@@ -920,33 +929,21 @@ export default function Products() {
                       </span>
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
                   <div className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity"
                     ref={actionRow === p.id ? actionMenuRef : null}>
                     <button onClick={e => { e.stopPropagation(); setActionRow(actionRow === p.id ? null : p.id) }}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg bg-white/90 text-slate-600 hover:bg-white shadow">
+                      aria-label={t("view") + " " + p.name} className="w-8 h-8 flex items-center justify-center rounded-lg bg-white/90 text-slate-600 hover:bg-white shadow">
                       <MoreHorizontal size={14} />
                     </button>
-                    {actionRow === p.id && (
-                      <div className="absolute bottom-9 right-0 z-30 bg-white border rounded-xl shadow-xl py-1 min-w-[150px]" style={{ borderColor: "var(--border)" }}>
-                        {[
-                          { icon: <Eye size={13} />, label: t("view"), onClick: () => { setDetailProduct(p); setActionRow(null) } },
-                          { icon: <Edit size={13} />, label: t("edit"), onClick: () => openEdit(p) },
-                          { icon: <Copy size={13} />, label: t("duplicate"), onClick: () => handleDuplicate(p) },
-                        ].map(a => (
-                          <button key={a.label} onClick={a.onClick} className="w-full flex items-center gap-2 px-3 h-8 text-xs text-slate-700 hover:bg-slate-50">{a.icon} {a.label}</button>
-                        ))}
-                        <div className="border-t my-1" style={{ borderColor: "var(--border)" }} />
-                        <button onClick={() => { setDeleteTarget(p); setActionRow(null) }} className="w-full flex items-center gap-2 px-3 h-8 text-xs text-red-600 hover:bg-red-50"><Trash2 size={13} /> {t("delete")}</button>
-                      </div>
-                    )}
+                    {actionRow === p.id && makeActionMenu(p)}
                   </div>
                 </div>
                 <div className="p-2.5 flex flex-col gap-1 flex-1 cursor-pointer" onClick={() => setDetailProduct(p)}>
-                  <div className="text-[10px] mono text-slate-400">{p.sku}</div>
+                  <div className="truncate text-[11px] mono text-slate-500">{p.sku}</div>
                   <div className="text-xs font-semibold text-slate-800 leading-tight line-clamp-2">{p.name} {(p as any).source === "dataDemo" && <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[8px] font-bold text-violet-700">DEMO</span>}</div>
                   <div className="text-[10px] text-slate-400">{p.brand} · {p.category}</div>
-                  <div className="mt-auto pt-1.5 border-t flex items-center justify-between" style={{ borderColor: "var(--border)" }}>
+                  <div className="mt-auto pt-1.5 border-t flex flex-wrap gap-1 items-center justify-between" style={{ borderColor: "var(--border)" }}>
                     <span className="text-[10px] text-slate-400">{lang === "vi" ? "Giá bán" : "Price"}</span>
                     <span className="text-xs font-bold text-blue-700 mono">{fmt(p.price)}</span>
                   </div>

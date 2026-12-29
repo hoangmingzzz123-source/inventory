@@ -176,8 +176,8 @@ export default function SystemDemo({
 
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-800">
           {vi
-            ? "Mỗi lần chạy có demo_run_id riêng, mọi dữ liệu được đánh dấu source=dataDemo và có thể xóa độc lập. Scenario vẫn áp dụng quyền hiện tại của bạn; các bước duyệt cần quyền approve."
-            : "Each run has its own demo_run_id, all records are marked source=dataDemo, and can be removed independently. Scenarios still enforce your current business permissions."}
+            ? "Có thể xóa riêng dữ liệu của từng lần chạy thử. Scenario vẫn áp dụng quyền hiện tại của bạn; các bước duyệt cần quyền approve."
+            : "You can remove each run independently. Scenarios still enforce your current business permissions."}
         </div>
 
         {error && (
@@ -237,10 +237,10 @@ export default function SystemDemo({
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-xs">
-              <thead><tr className="bg-slate-50 text-left text-[10px] uppercase text-slate-500"><th className="px-4 py-2.5">{vi ? "Thời gian" : "Time"}</th><th className="px-4 py-2.5">Scenario</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5">demo_run_id</th><th className="px-4 py-2.5 text-right">{vi ? "Thao tác" : "Action"}</th></tr></thead>
+              <thead><tr className="bg-slate-50 text-left text-[10px] uppercase text-slate-500"><th className="px-4 py-2.5">{vi ? "Thời gian" : "Time"}</th><th className="px-4 py-2.5">Scenario</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5 text-right">{vi ? "Thao tác" : "Action"}</th></tr></thead>
               <tbody>
-                {runs.map(run => <tr key={run.id} className="border-t" style={{ borderColor: "var(--border)" }}><td className="px-4 py-3 text-slate-500">{formatDateTimeUtc7(run.started_at)}</td><td className="px-4 py-3 font-medium text-slate-800">{run.scenario_code}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-bold ${run.status === "SUCCESS" ? "bg-emerald-100 text-emerald-700" : run.status === "FAILED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{run.status === "SUCCESS" ? <CheckCircle2 size={10} /> : run.status === "FAILED" ? <XCircle size={10} /> : <Clock3 size={10} />}{run.status}</span>{run.error_message && <div title={run.error_message} className="mt-1 max-w-xs truncate text-[9px] text-red-500">{run.error_message}</div>}</td><td className="px-4 py-3 font-mono text-[10px] text-slate-400">{run.id}</td><td className="px-4 py-3 text-right">{isAdmin && <button disabled={Boolean(deletingRunId)} onClick={() => void removeDemoData(run.id)} className="h-7 rounded-lg border px-2 text-[10px] text-red-600 hover:bg-red-50 disabled:opacity-40">{deletingRunId === run.id ? "..." : (vi ? "Xóa run" : "Delete run")}</button>}</td></tr>)}
-                {runs.length === 0 && <tr><td colSpan={5} className="py-12 text-center text-slate-400">{vi ? "Chưa có lần chạy Demo nào." : "No Demo runs yet."}</td></tr>}
+                {runs.map(run => <tr key={run.id} className="border-t" style={{ borderColor: "var(--border)" }}><td className="px-4 py-3 text-slate-500">{formatDateTimeUtc7(run.started_at)}</td><td className="px-4 py-3 font-medium text-slate-800">{run.scenario_code}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-bold ${run.status === "SUCCESS" ? "bg-emerald-100 text-emerald-700" : run.status === "FAILED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{run.status === "SUCCESS" ? <CheckCircle2 size={10} /> : run.status === "FAILED" ? <XCircle size={10} /> : <Clock3 size={10} />}{run.status}</span>{run.error_message && <div title={run.error_message} className="mt-1 max-w-xs truncate text-[9px] text-red-500">{run.error_message}</div>}</td><td className="px-4 py-3 text-right">{isAdmin && <button disabled={Boolean(deletingRunId)} onClick={() => void removeDemoData(run.id)} className="h-7 rounded-lg border px-2 text-[10px] text-red-600 hover:bg-red-50 disabled:opacity-40">{deletingRunId === run.id ? "..." : (vi ? "Xóa lần chạy" : "Delete run")}</button>}</td></tr>)}
+                {runs.length === 0 && <tr><td colSpan={4} className="py-12 text-center text-slate-400">{vi ? "Chưa có lần chạy Demo nào." : "No Demo runs yet."}</td></tr>}
               </tbody>
             </table>
           </div>

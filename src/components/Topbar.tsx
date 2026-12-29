@@ -1,11 +1,14 @@
+import { normalizeSearch } from "../lib/displayLabel"
 import { Bell, Search, PanelLeft, ChevronRight, Globe, X, AlertTriangle, CheckCircle, Info, Clock, AlertCircle, Trash2, Check, Moon, Sun, Monitor } from "lucide-react"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useLang } from "../i18n/LangContext"
 import { useNotifications, type NotifType, type AppNotification } from "../contexts/NotificationContext"
 import { useTheme, type ThemePreference } from "../contexts/ThemeContext"
 
 interface TopbarProps {
   breadcrumbs: string[]
+  expanded: boolean
+  destinations: { id: string; label: string; group: string }[]
   onToggleSidebar: () => void
   onNavigate?: (screen: string) => void
   onNavigateBack?: () => void
@@ -100,40 +103,57 @@ function NotifRow({ n, lang, onRead, onDismiss, onNavigate }: { n: AppNotificati
   )
 }
 
-export default function Topbar({ breadcrumbs, onToggleSidebar, onNavigate, onNavigateBack, userMenu }: TopbarProps) {
+export default function Topbar({ breadcrumbs, destinations, expanded, onToggleSidebar, onNavigate, onNavigateBack, userMenu }: TopbarProps) {
   const { lang, setLang, t } = useLang()
   const { notifications, unreadCount, markRead, markAllRead, dismiss, dismissAll } = useNotifications()
   const { theme, resolvedTheme, setTheme } = useTheme()
-  const [searchOpen, setSearchOpen] = useState(false)
+  const search = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [selected, setSelected] = useState(0)
   const [searchTerm, setSearchTerm] = useState("")
   const [notifOpen, setNotifOpen] = useState(false)
 
+  const openSearch = () => {
+    setNotifOpen(false)
+    setSearchTerm("")
+    setSelected(0)
+    search.current?.showModal()
+    input.current?.focus()
+  }
+
   useEffect(() => {
-    const handler = () => setSearchOpen(true)
+    const handler = openSearch
     window.addEventListener("open-search", handler)
     return () => window.removeEventListener("open-search", handler)
   }, [])
 
   const preview = notifications.slice(0, 5)
   const nextTheme: Record<ThemePreference, ThemePreference> = { light: "dark", dark: "system", system: "light" }
-  const quickAccess = [
-    { label: lang === "vi" ? "Sản phẩm" : "Products", screen: "products" },
-    { label: lang === "vi" ? "Đơn mua hàng" : "Purchase Orders", screen: "purchase-orders" },
-    { label: lang === "vi" ? "Đơn bán hàng" : "Sales Orders", screen: "sales-orders" },
-    { label: lang === "vi" ? "Khách hàng" : "Customers", screen: "customers" },
-    { label: lang === "vi" ? "Tồn kho hiện tại" : "Stock Balance", screen: "stock-balance" },
-  ].filter(item => item.label.toLowerCase().includes(searchTerm.trim().toLowerCase()))
+  const query = normalizeSearch(searchTerm)
+  const quickAccess = destinations.filter(item =>
+    normalizeSearch(item.label + " " + item.group).includes(query)
+  ).sort((a, b) => Number(normalizeSearch(b.label).startsWith(query)) - Number(normalizeSearch(a.label).startsWith(query)))
+  const current = quickAccess[selected]
+  useEffect(() => {
+    if (search.current?.open && current) {
+      document.getElementById("screen-" + current.id)?.scrollIntoView({ block: "nearest" })
+    }
+  }, [current?.id, searchTerm])
+  const go = (id: string) => {
+    search.current?.close()
+    onNavigate?.(id)
+  }
 
   return (
-    <header className="flex items-center gap-3 px-4 border-b bg-white" style={{ height: 52, borderColor: "var(--border)", flexShrink: 0 }}>
-      <button onClick={onToggleSidebar} className="w-8 h-8 flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 transition-colors flex-shrink-0">
-        <PanelLeft size={16} />
+    <header className="flex items-center gap-1 px-2 sm:gap-3 sm:px-4 border-b bg-white" style={{ height: 60, borderColor: "var(--border)", flexShrink: 0 }}>
+      <button aria-label={lang === "vi" ? "Menu chính" : "Main menu"} aria-expanded={expanded} onClick={onToggleSidebar} className="w-10 h-10 flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 transition-colors flex-shrink-0">
+        <PanelLeft size={19} />
       </button>
 
       <nav className="flex items-center gap-1 text-sm flex-1 min-w-0">
         {breadcrumbs.map((crumb, i) => (
-          <span key={i} className="flex items-center gap-1 min-w-0">
-            {i > 0 && <ChevronRight size={13} className="text-slate-300 flex-shrink-0" />}
+          <span key={i} className={i === 0 ? "hidden sm:flex min-w-0" : "flex items-center gap-1 min-w-0"}>
+            {i > 0 && <ChevronRight size={13} className="hidden sm:block text-slate-300 flex-shrink-0" />}
             {i === 0 && onNavigateBack ? (
               <button type="button" onClick={onNavigateBack} title={lang === "vi" ? "Quay lại tab trước" : "Back to previous tab"} aria-label={lang === "vi" ? "Quay lại tab trước" : "Back to previous tab"} className="truncate text-slate-400 transition-colors hover:text-blue-600">
                 {crumb}
@@ -148,10 +168,10 @@ export default function Topbar({ breadcrumbs, onToggleSidebar, onNavigate, onNav
       <div className="flex items-center gap-1 flex-shrink-0">
         {/* Search */}
         <button
-          onClick={() => setSearchOpen(true)}
-          className="flex items-center gap-2 h-8 px-3 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors text-xs"
+          aria-label={t("search")} onClick={openSearch}
+          className="flex items-center gap-2 h-10 px-2.5 sm:px-3 rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors text-xs"
         >
-          <Search size={13} />
+          <Search size={17} />
           <span className="hidden sm:inline">{t("search")}...</span>
           <span className="hidden sm:inline text-[10px] text-slate-400 border border-slate-300 rounded px-1">Ctrl+K</span>
         </button>
@@ -159,10 +179,10 @@ export default function Topbar({ breadcrumbs, onToggleSidebar, onNavigate, onNav
         {/* Notifications bell */}
         <div className="relative">
           <button
-            onClick={() => setNotifOpen(v => !v)}
-            className="w-8 h-8 flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 transition-colors relative"
+            aria-label={t("notifications")} aria-expanded={notifOpen} onClick={() => setNotifOpen(v => !v)}
+            className="w-10 h-10 flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 transition-colors relative"
           >
-            <Bell size={16} />
+            <Bell size={18} />
             {unreadCount > 0 && (
               <span className="absolute top-1 right-1 min-w-[14px] h-[14px] bg-red-500 rounded-full text-white text-[9px] font-bold flex items-center justify-center px-0.5">
                 {unreadCount > 9 ? "9+" : unreadCount}
@@ -173,7 +193,7 @@ export default function Topbar({ breadcrumbs, onToggleSidebar, onNavigate, onNav
           {notifOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} />
-              <div className="absolute right-0 top-10 z-50 bg-white border rounded-xl shadow-xl overflow-hidden" style={{ borderColor: "var(--border)", width: 380 }}>
+              <div className="fixed right-2 top-16 sm:absolute sm:right-0 sm:top-12 max-w-[calc(100vw-1rem)] max-h-[75dvh] overflow-auto z-50 bg-white border rounded-xl shadow-xl" style={{ borderColor: "var(--border)", width: 380 }}>
                 {/* Dropdown header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: "var(--border)" }}>
                   <div className="flex items-center gap-2">
@@ -232,7 +252,7 @@ export default function Topbar({ breadcrumbs, onToggleSidebar, onNavigate, onNav
 
         <button
           onClick={() => setTheme(nextTheme[theme])}
-          className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100"
+          className="flex h-10 w-9 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100"
           title={lang === "vi" ? `Giao diện: ${theme === "system" ? "Hệ thống" : resolvedTheme === "dark" ? "Tối" : "Sáng"}` : `Theme: ${theme === "system" ? "System" : resolvedTheme}`}
           aria-label={lang === "vi" ? "Đổi giao diện sáng tối" : "Change color theme"}
         >
@@ -240,59 +260,57 @@ export default function Topbar({ breadcrumbs, onToggleSidebar, onNavigate, onNav
         </button>
 
         {/* Language Toggle */}
-        <div className="relative ml-1">
+        <div className="relative">
           <button
             onClick={() => setLang(lang === "vi" ? "en" : "vi")}
-            className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+            className="flex items-center gap-1.5 h-10 px-2 rounded-lg border text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
             style={{ borderColor: "var(--border)" }}
             title={lang === "vi" ? "Switch to English" : "Chuyển tiếng Việt"}
           >
-            <Globe size={13} className="text-slate-400" />
+            <Globe size={13} className="hidden sm:block text-slate-400" />
             <span>{lang === "vi" ? "VI" : "EN"}</span>
           </button>
         </div>
 
         {/* User menu or avatar */}
-        {userMenu ?? (
-          <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white text-[11px] font-bold ml-1 flex-shrink-0">
-            NA
-          </div>
-        )}
+        {userMenu}
       </div>
-
-      {/* Global Search Modal */}
-      {searchOpen && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center pt-20 px-4" onClick={() => setSearchOpen(false)}>
-          <div className="w-full max-w-lg bg-white rounded-xl shadow-2xl border overflow-hidden" style={{ borderColor: "var(--border)" }} onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3 px-4 border-b" style={{ borderColor: "var(--border)", height: 52 }}>
-              <Search size={16} className="text-slate-400 flex-shrink-0" />
-              <input
-                autoFocus
-                value={searchTerm}
-                onChange={event => setSearchTerm(event.target.value)}
-                placeholder={lang === "vi" ? "Tìm màn hình..." : "Find a screen..."}
-                className="flex-1 text-sm outline-none text-slate-800 placeholder-slate-400"
-                onKeyDown={e => e.key === "Escape" && setSearchOpen(false)}
-              />
-              <button onClick={() => setSearchOpen(false)} className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 flex-shrink-0"><X size={14} /></button>
-            </div>
-            <div className="p-3">
-              <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider mb-2 px-2">{lang === "vi" ? "Truy cập nhanh" : "Quick Access"}</div>
-              {quickAccess.map(item => (
-                <button
-                  key={item.screen}
-                  onClick={() => { setSearchOpen(false); onNavigate?.(item.screen) }}
-                  className="w-full flex items-center gap-2.5 px-2 h-9 rounded-lg text-sm text-slate-700 hover:bg-slate-50 transition-colors text-left"
-                >
-                  <Search size={13} className="text-slate-400" />
-                  {item.label}
-                </button>
-              ))}
-              {!quickAccess.length && <div className="px-2 py-6 text-center text-xs text-slate-400">{lang === "vi" ? "Không tìm thấy màn hình phù hợp" : "No matching screen"}</div>}
-            </div>
-          </div>
+      <dialog ref={search} aria-label={t("search")} onClick={event => {
+        if (event.target === event.currentTarget) search.current?.close()
+      }} className="mx-auto mt-[10dvh] w-[min(32rem,94vw)] rounded-2xl bg-white text-slate-800 shadow-2xl backdrop:bg-slate-950/40">
+        <div className="flex items-center gap-3 border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
+          <Search size={18} className="text-slate-500" />
+          <input ref={input} role="combobox" aria-controls="screen-list" aria-expanded="true"
+            aria-label={t("search")} aria-autocomplete="list" aria-activedescendant={current ? "screen-" + current.id : undefined}
+            value={searchTerm} placeholder={lang === "vi" ? "Tìm chức năng, ví dụ nhập kho" : "Find a screen, e.g. products"}
+            className="min-w-0 flex-1 bg-transparent text-base outline-none"
+            onChange={event => { setSearchTerm(event.target.value); setSelected(0) }}
+            onKeyDown={event => {
+              if (!quickAccess.length || event.nativeEvent.isComposing) return
+              if (event.key === "Enter" && current) go(current.id)
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault()
+                const count = quickAccess.length
+                setSelected(index => (index + (event.key === "ArrowDown" ? 1 : -1) + count) % count)
+              }
+            }} />
+          <button onClick={() => search.current?.close()} className="grid size-9 place-items-center rounded-lg hover:bg-slate-100"
+            aria-label={lang === "vi" ? "Đóng tìm kiếm" : "Close search"}><X size={18} /></button>
         </div>
-      )}
+        <div id="screen-list" role="listbox" aria-label={lang === "vi" ? "Chức năng" : "Screens"} className="p-2 max-h-[52dvh] overflow-auto">
+          {quickAccess.map(item => (
+            <button type="button" role="option" tabIndex={-1} key={item.id} id={"screen-" + item.id}
+              aria-selected={item === current} onClick={() => go(item.id)}
+              className="flex items-center justify-between w-full gap-2 px-3 min-h-11 rounded-lg text-sm text-left hover:bg-slate-100 aria-selected:bg-blue-50 aria-selected:text-blue-700">
+              {item.label}<span className="text-xs text-slate-500">{item.group}</span>
+            </button>
+          ))}
+        </div>
+        {!quickAccess.length && <p role="status" className="text-center pb-6 text-sm text-slate-500">{lang === "vi" ? "Không tìm thấy chức năng phù hợp" : "No matching screen"}</p>}
+        <div className="hidden sm:block border-t px-5 py-3 text-xs text-slate-500" style={{ borderColor: "var(--border)" }}>
+          {lang === "vi" ? "↑ ↓ Chọn   ·   Enter Mở   ·   Esc Đóng" : "↑ ↓ Select   ·   Enter Open   ·   Esc Close"}
+        </div>
+      </dialog>
     </header>
   )
 }

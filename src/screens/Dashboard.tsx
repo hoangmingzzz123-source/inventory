@@ -1,4 +1,5 @@
-import { TrendingUp, TrendingDown, AlertTriangle, Activity, ShoppingCart, Package } from "lucide-react"
+import { displayLabel } from "../lib/displayLabel"
+import { TrendingUp, TrendingDown, AlertTriangle, Activity, ShoppingCart, Package, RefreshCw, FileText, PackagePlus, Truck, Boxes, ArrowUpRight, Wallet, ChartNoAxesCombined, Receipt } from "lucide-react"
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts"
 import { useState, useEffect, useMemo } from "react"
 import { kpiData, revenueData, inventoryDonutData, lowStockItems, recentActivities } from "../data/mockData"
@@ -47,7 +48,23 @@ function activityTime(activity: any, lang: "vi" | "en") {
   return localized || formatDateTimeUtc7(activity.time)
 }
 
-export default function Dashboard() {
+const shortcuts = [
+  { id: "stock-balance", key: "stockBalance", Icon: Boxes },
+  { id: "goods-receipt", key: "goodsReceipt", Icon: PackagePlus },
+  { id: "quotations", key: "quotations", Icon: FileText },
+  { id: "delivery", key: "deliveryNotes", Icon: Truck },
+] as const
+const metrics = [
+  { Icon: ChartNoAxesCombined, color: "text-blue-600", id: "invoices" },
+  { Icon: Receipt, color: "text-teal-600", id: "sales-orders" },
+  { Icon: ShoppingCart, color: "text-violet-600", id: "purchase-orders" },
+  { Icon: Boxes, color: "text-blue-600", id: "stock-balance" },
+  { Icon: Wallet, color: "text-emerald-600", id: "receivable" },
+  { Icon: Wallet, color: "text-amber-600", id: "payable" },
+]
+type DashboardProps = { onNavigate: (id: string) => void; canAccess: (id: string) => boolean }
+
+export default function Dashboard({ onNavigate, canAccess }: DashboardProps) {
   const { t, lang } = useLang()
   const { isDemo } = useDemo()
   const { profile } = useAuth()
@@ -57,21 +74,33 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
+  const [refresh, setRefresh] = useState(0)
+  const [updated, setUpdated] = useState<Date | null>(null)
+  const vi = lang === "vi"
+  const actions = shortcuts.filter(item => canAccess(item.id))
+  const orgId = profile?.org_id
+
   useEffect(() => {
+    let active = true
     setLoading(true)
     setError("")
     Promise.all([
-      fetchQuotations({ isDemo, orgId: profile?.org_id }),
-      fetchDashboardData({ isDemo, orgId: profile?.org_id }),
+      fetchQuotations({ isDemo, orgId }),
+      fetchDashboardData({ isDemo, orgId }),
     ]).then(([quotationResult, dashboardResult]) => {
+      if (!active) return
       setQuotationsData((quotationResult.data ?? []).filter((row: any) => row.source !== "dataDemo"))
       setLiveDashboard(dashboardResult.data)
       const sourceError = quotationResult.error ?? dashboardResult.error
       if (sourceError) setError(sourceError.message ?? String(sourceError))
+      else setUpdated(new Date())
+    }).catch(reason => {
+      if (active) setError(reason instanceof Error ? reason.message : String(reason))
     }).finally(() => {
-      setLoading(false)
+      if (active) setLoading(false)
     })
-  }, [isDemo, profile])
+    return () => { active = false }
+  }, [isDemo, orgId, refresh])
 
   const kpiLabels = {
     vi: [
@@ -85,9 +114,12 @@ export default function Dashboard() {
     en: kpiData,
   }
 
-  const kpis = isDemo ? kpiLabels[lang] : (liveDashboard?.kpis ?? [])
-  const dashboardRevenueData = isDemo ? revenueData : (liveDashboard?.revenueData ?? [])
-  const dashboardInventoryData = isDemo ? inventoryDonutData : (liveDashboard?.inventoryDonutData ?? [])
+  const kpis = isDemo ? kpiLabels[lang] : (liveDashboard?.kpis ?? []).map((item: typeof kpiData[number], i: number) =>
+    vi ? item : { ...item, label: kpiData[i].label, sub: ["Invoiced", "Sales orders", "Purchase orders", "Total stock value", "Outstanding", "Outstanding"][i] }
+  )
+  const dashboardRevenueData = isDemo ? (vi ? revenueData.map((row, i) => ({ ...row, date: "T" + (i + 1) })) : revenueData) : (liveDashboard?.revenueData ?? [])
+  const demoCategories = ["Điện tử", "Quần áo", "Thực phẩm", "Dụng cụ", "Khác"]
+  const dashboardInventoryData = isDemo ? (vi ? inventoryDonutData.map((row, i) => ({ ...row, name: demoCategories[i] })) : inventoryDonutData) : (liveDashboard?.inventoryDonutData ?? [])
   const dashboardLowStockItems = isDemo ? lowStockItems : (liveDashboard?.lowStockItems ?? [])
   const dashboardActivities = isDemo ? recentActivities : (liveDashboard?.recentActivities ?? [])
   const quotationStatusData = useMemo(() => {
@@ -106,48 +138,69 @@ export default function Dashboard() {
   const chartYear = liveDashboard?.year ?? new Date().getFullYear()
 
   return (
-    <div className="p-5 space-y-4 max-w-screen-2xl">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-base font-semibold text-slate-900">{t("dashboard")}</h1>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            {displayDate} — {lang === "vi" ? "vừa cập nhật" : "refreshed just now"}
-          </p>
+    <div className="dashboard mx-auto max-w-[1680px] space-y-4 p-3 sm:p-5 xl:p-6">
+      <div className="brand-band flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 text-white sm:p-5">
+        <div className="flex flex-1 items-center justify-between gap-3 sm:min-w-[280px]">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t("dashboard")}</h1>
+            <p className="mt-1 text-xs text-blue-100">{displayDate}
+              {updated && <span className="hidden lg:block mt-1">{vi ? "Cập nhật lúc" : "Updated at"} {updated.toLocaleTimeString(vi ? "vi-VN" : "en-US", { timeZone: "Asia/Ho_Chi_Minh" })}</span>}
+            </p>
+          </div>
+          <button onClick={() => setRefresh(prev => prev + 1)} disabled={loading} title={vi ? "Làm mới" : "Refresh"}
+            className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-60">
+            <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+          </button>
         </div>
-        <span className="rounded-md bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700">{lang === "vi" ? "Số liệu hôm nay" : "Today"}</span>
+        {actions.length > 0 && (
+          <nav aria-label={vi ? "Truy cập nhanh" : "Quick access"} className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-4">
+            {actions.map(({ id, key, Icon }) => (
+              <button key={id} onClick={() => onNavigate(id)}
+                className="quick-action flex min-h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-2 text-left text-xs font-medium hover:bg-white/20 sm:flex-col sm:justify-center sm:min-h-20 sm:w-28 sm:text-center">
+                <Icon size={19} className="shrink-0 text-cyan-200" />{t(key)}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
 
-      {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>}
+      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>}
       {loading && !isDemo && <div role="status" aria-label={lang === "vi" ? "Đang tải bảng điều khiển" : "Loading dashboard"} className="grid animate-pulse grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-24 rounded-xl border bg-white p-4" style={{ borderColor: "var(--border)" }}><div className="h-2.5 w-20 rounded bg-slate-200" /><div className="mt-4 h-5 w-16 rounded bg-slate-200" /></div>)}</div>}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {kpis.map((k: any) => (
-          <div key={k.label} className="bg-white rounded-xl border p-4 flex flex-col gap-2" style={{ borderColor: "var(--border)" }}>
-            <div className="text-[11px] text-slate-500 font-medium leading-tight">{k.label}</div>
-            <div className="text-lg font-bold text-slate-900 mono leading-none">{k.value}</div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className={`flex items-center gap-0.5 text-[11px] font-semibold ${k.trend === "up" ? "text-emerald-600" : "text-red-500"}`}>
-                {k.trend === "up" ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
-                {k.change}
-              </span>
-              <span className="text-[10px] text-slate-400">{k.sub}</span>
-            </div>
-          </div>
-        ))}
+      <div className="metric-grid grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+        {kpis.map((k: typeof kpiData[number], index: number) => {
+          const { Icon, color, id } = metrics[index]
+          const link = canAccess(id)
+          const Card = link ? "button" : "div"
+          return (
+            <Card key={k.label} onClick={link ? () => onNavigate(id) : undefined}
+              className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2 text-left">
+              <div className="flex w-full items-center gap-1.5 text-xs font-medium text-slate-600">
+                <Icon size={15} className={color} />{k.label}
+                {link && <ArrowUpRight size={13} className="ml-auto shrink-0 text-slate-400" />}
+              </div>
+              <div className="max-w-full text-base sm:text-lg font-bold tracking-tight tabular-nums text-slate-900 [overflow-wrap:anywhere]">{k.value}</div>
+              <div className="mt-auto flex w-full items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+                {k.change && <span className={k.trend === "up" ? "text-emerald-600" : "text-red-500"}>
+                  {k.trend === "up" ? <TrendingUp size={12} className="inline" /> : <TrendingDown size={12} className="inline" />} {k.change}
+                </span>}
+                {k.sub}
+              </div>
+            </Card>
+          )
+        })}
       </div>
 
       {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Revenue Area Chart */}
-        <div className="lg:col-span-2 bg-white rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
-          <div className="flex items-center justify-between mb-4">
+        <div className="xl:col-span-2 min-w-0 bg-white rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
+          <div className="flex flex-wrap gap-2 items-center justify-between mb-4">
             <div>
               <h2 className="text-sm font-semibold text-slate-800">
                 {lang === "vi" ? "Doanh thu & Mua hàng" : "Revenue & Purchase"}
               </h2>
-              <p className="text-[11px] text-slate-400">{lang === "vi" ? `Triệu VNĐ, năm ${chartYear}` : `Million VND, ${chartYear}`}</p>
+              <p className="text-xs text-slate-500">{lang === "vi" ? `Triệu VNĐ, năm ${chartYear}` : `Million VND, ${chartYear}`}</p>
             </div>
             <div className="flex gap-3">
               {[
@@ -162,7 +215,7 @@ export default function Dashboard() {
               ))}
             </div>
           </div>
-          <ResponsiveContainer width="100%" height={196}>
+          <ResponsiveContainer width="100%" height={260}>
             <AreaChart data={dashboardRevenueData} margin={{ top: 0, right: 0, left: -22, bottom: 0 }}>
               <defs>
                 <linearGradient id="gRev" x1="0" y1="0" x2="0" y2="1">
@@ -174,24 +227,24 @@ export default function Dashboard() {
                   <stop offset="95%" stopColor="#7c3aed" stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
               <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
               <Tooltip contentStyle={{ fontSize: 12, border: "1px solid #e2e8f0", borderRadius: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.08)" }} itemStyle={{ color: "#475569" }} />
-              <Area type="monotone" dataKey="revenue" stroke="#2563eb" strokeWidth={2} fill="url(#gRev)" />
-              <Area type="monotone" dataKey="purchase" stroke="#7c3aed" strokeWidth={2} fill="url(#gPur)" />
-              <Area type="monotone" dataKey="sales" stroke="#10b981" strokeWidth={2} fill="none" strokeDasharray="5 3" />
+              <Area isAnimationActive={false} type="monotone" dataKey="revenue" name={vi ? "Doanh thu" : "Revenue"} stroke="#2563eb" strokeWidth={2} fill="url(#gRev)" />
+              <Area isAnimationActive={false} type="monotone" dataKey="purchase" name={vi ? "Mua hàng" : "Purchase"} stroke="#7c3aed" strokeWidth={2} fill="url(#gPur)" />
+              <Area isAnimationActive={false} type="monotone" dataKey="sales" name={vi ? "Bán hàng" : "Sales"} stroke="#10b981" strokeWidth={2} fill="none" strokeDasharray="5 3" />
             </AreaChart>
           </ResponsiveContainer>
         </div>
 
         {/* Donut */}
-        <div className="bg-white rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
+        <div className="min-w-0 bg-white rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
           <h2 className="text-sm font-semibold text-slate-800 mb-0.5">{t("inventoryByCategory")}</h2>
-          <p className="text-[11px] text-slate-400 mb-2">{lang === "vi" ? "Theo % giá trị tồn kho" : "By stock value %"}</p>
+          <p className="text-xs text-slate-500 mb-2">{lang === "vi" ? "Theo % giá trị tồn kho" : "By stock value %"}</p>
           <ResponsiveContainer width="100%" height={160}>
             <PieChart>
-              <Pie data={dashboardInventoryData} cx="50%" cy="50%" innerRadius={48} outerRadius={68} dataKey="value" paddingAngle={2}>
+              <Pie isAnimationActive={false} data={dashboardInventoryData} cx="50%" cy="50%" innerRadius={48} outerRadius={68} dataKey="value" paddingAngle={2}>
                 {dashboardInventoryData.map((entry: any, i: number) => <Cell key={i} fill={entry.fill} />)}
               </Pie>
               <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8, border: "1px solid #e2e8f0" }} />
@@ -210,44 +263,27 @@ export default function Dashboard() {
             ))}
           </div>
         </div>
-        {/* Quotations status chart */}
-        <div className="lg:col-span-3 bg-white rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
-          <div className="flex items-center justify-between mb-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-800">{lang === 'vi' ? 'Báo giá' : 'Quotations'}</h2>
-              <p className="text-[11px] text-slate-400">{lang === 'vi' ? 'Phân bố theo trạng thái' : 'Distribution by status'}</p>
-            </div>
-          </div>
-          <div className="flex gap-4 items-center">
-            <div style={{ width: 240, height: 160 }}>
-              <ResponsiveContainer width="100%" height={160}>
-                <PieChart>
-                  <Pie dataKey="value" data={quotationStatusData} nameKey="name" innerRadius={36} outerRadius={68} paddingAngle={3}>
-                    {quotationStatusData.map((entry, i) => (
-                      <Cell key={entry.status} fill={["#2563eb", "#7c3aed", "#10b981", "#ef4444", "#f59e0b"][i % 5]} />
-                    ))}
-                  </Pie>
-                  <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8, border: "1px solid #e2e8f0" }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="flex-1">
-              <div className="grid grid-cols-2 gap-2">
-                {quotationStatusData.map(item => (
-                  <div key={item.status} className="flex items-center justify-between text-sm px-2 py-1 border rounded" style={{ borderColor: "var(--border)" }}>
-                    <span className="text-slate-700">{item.name}</span>
-                    <span className="font-semibold text-slate-900 mono">{item.value}</span>
-                  </div>
-                ))}
-                {!quotationStatusData.length && <div className="col-span-2 py-6 text-center text-xs text-slate-400">{lang === "vi" ? "Chưa có báo giá" : "No quotations"}</div>}
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
-
-      {/* Bottom Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-sm font-semibold text-slate-800">{t("quotations")} · {quotationsData.length}</h2>
+            {canAccess("quotations") && <button onClick={() => onNavigate("quotations")} className="text-xs font-semibold text-blue-600 hover:underline">{vi ? "Xem tất cả →" : "View all →"}</button>}
+          </div>
+          <div className="space-y-3">
+            {quotationStatusData.map(item => (
+              <div key={item.status}>
+                <div className="mb-1 flex justify-between text-[13px] text-slate-700">
+                  {item.name}<span className="font-semibold tabular-nums">{item.value}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-100">
+                  <div className="h-full rounded-full bg-blue-500" style={{ width: (100 * item.value / quotationsData.length) + "%" }} />
+                </div>
+              </div>
+            ))}
+            {!quotationStatusData.length && !loading && <p className="py-6 text-center text-sm text-slate-500">{vi ? "Chưa có báo giá" : "No quotations"}</p>}
+          </div>
+        </section>
         {/* Low Stock */}
         <div className="bg-white rounded-xl border overflow-hidden" style={{ borderColor: "var(--border)" }}>
           <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: "var(--border)" }}>
@@ -264,17 +300,19 @@ export default function Dashboard() {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium text-slate-800 truncate">{item.name}</div>
-                <div className="text-[11px] text-slate-400 mono">{item.sku} · {item.warehouse === "All warehouses" ? (lang === "vi" ? "Tất cả kho" : "All warehouses") : item.warehouse}</div>
+                <div className="truncate text-xs text-slate-500">{item.sku} · {item.warehouse === "All warehouses" ? (lang === "vi" ? "Tất cả kho" : "All warehouses") : item.warehouse}</div>
               </div>
               <div className="text-right flex-shrink-0">
                 <div className="text-sm font-bold text-amber-600 mono">{new Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US").format(Number(item.qty))}</div>
-                <div className="text-[10px] text-slate-400">{lang === "vi" ? "Tối thiểu" : "Minimum"}: {new Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US").format(Number(item.min))}</div>
+                <div className="text-xs text-slate-500">{lang === "vi" ? "Tối thiểu" : "Minimum"}: {new Intl.NumberFormat(lang === "vi" ? "vi-VN" : "en-US").format(Number(item.min))}</div>
               </div>
             </div>
           ))}
           {!dashboardLowStockItems.length && <div className="px-4 py-10 text-center text-xs text-slate-400">{t("noData")}</div>}
         </div>
 
+      </div>
+      <div>
         {/* Recent Activity */}
         <div className="bg-white rounded-xl border overflow-hidden" style={{ borderColor: "var(--border)" }}>
           <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: "var(--border)" }}>
@@ -291,9 +329,9 @@ export default function Dashboard() {
               <div className="flex-1 min-w-0">
                 <div className="text-xs text-slate-700 leading-relaxed">{activityText(act, lang)}</div>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="text-[11px] text-slate-400">{activityTime(act, lang)}</span>
+                  <span className="text-xs text-slate-500">{activityTime(act, lang)}</span>
                   <span className="text-[11px] text-slate-300">·</span>
-                  <span className="text-[11px] text-blue-600">{lang === "vi" && String(act.user).toLowerCase() === "system" ? "Hệ thống" : act.user}</span>
+                  <span className="text-[11px] text-blue-600">{lang === "vi" && String(act.user).toLowerCase() === "system" ? "Hệ thống" : displayLabel(act.user) || (vi ? "Nhân viên" : "Staff")}</span>
                 </div>
               </div>
             </div>
