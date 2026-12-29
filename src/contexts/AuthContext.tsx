@@ -46,90 +46,85 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [permissions, setPermissions] = useState<Record<string, boolean>>({})
 
-  async function loadProfile(userId: string) {
-    setProfile(null)
-    setProfileError(null)
-    setPermissions({})
-    const { data, error } = await (supabase as any)
-      .from("profiles")
-      .select("*")
-      .eq("id", userId)
-      .single()
-    if (error || !data) {
-      setProfileError(
-        error?.message ??
-          "Authenticated profile was not found. Apply the latest database migrations and try again.",
-      )
-      return
-    }
-    if (data) {
-      setProfile(data as Profile)
-      if (String(data.role).toLowerCase() !== "admin" && data.org_id) {
-        const { data: roleRows, error: roleError } = await (supabase as any)
-          .from("roles")
-          .select("id")
-          .eq("org_id", data.org_id)
-          .ilike("code", data.role)
-          .limit(1)
-        if (roleError) {
-          setProfileError(roleError.message)
-          return
-        }
-        const roleId = roleRows?.[0]?.id
-        if (roleId) {
-          const { data: permissionRows, error: permissionError } =
-            await (supabase as any)
-              .from("role_permissions")
-              .select("module, action, allowed")
-              .eq("role_id", roleId)
-          if (permissionError) {
-            setProfileError(permissionError.message)
-            return
-          }
-          setPermissions(
-            Object.fromEntries(
-              (permissionRows ?? [])
-                .filter((row: any) => row.allowed)
-                .map((row: any) => [
-                  `${String(row.module).toLowerCase()}:${String(row.action).toLowerCase()}`,
-                  true,
-                ]),
-            ),
-          )
-        } else {
-          setProfileError(
-            `Role "${data.role}" is not configured for this organization.`,
+  useEffect(() => {
+    // SIGNED_IN also fires on tab focus. Only an identity change should
+    // replace the workspace. Ignore old profile responses after sign-out.
+    let identity: string | null | undefined
+    let generation = 0
+    async function hydrate(id: string, ticket: number) {
+      try {
+        const db = supabase as any
+        const { data, error } = await db
+          .from("profiles")
+          .select("*")
+          .eq("id", id)
+          .single()
+        if (error || !data)
+          throw error ?? new Error("Authenticated profile was not found.")
+        let grants: Record<string, boolean> = {}
+        if (String(data.role).toLowerCase() !== "admin" && data.org_id) {
+          const roles = await db
+            .from("roles")
+            .select("id")
+            .eq("org_id", data.org_id)
+            .ilike("code", data.role)
+            .limit(1)
+          if (roles.error) throw roles.error
+          const roleId = roles.data?.[0]?.id
+          if (!roleId)
+            throw new Error(
+              `Role "${data.role}" is not configured for this organization.`,
+            )
+          const permissions = await db
+            .from("role_permissions")
+            .select("module, action, allowed")
+            .eq("role_id", roleId)
+          if (permissions.error) throw permissions.error
+          grants = Object.fromEntries(
+            (permissions.data ?? [])
+              .filter((row: any) => row.allowed)
+              .map((row: any) => [
+                `${String(row.module).toLowerCase()}:${String(row.action).toLowerCase()}`,
+                true,
+              ]),
           )
         }
+        if (ticket !== generation) return
+        setProfile(data)
+        setPermissions(grants)
+        setProfileError(null)
+      } catch (error: any) {
+        if (ticket === generation)
+          setProfileError(error?.message ?? String(error))
+      } finally {
+        if (ticket === generation) setLoading(false)
       }
     }
-  }
-
-  useEffect(() => {
-    void supabase.auth.getSession().then(async ({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      if (session?.user) await loadProfile(session.user.id)
-      setLoading(false)
-    })
-
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      if (session?.user) {
-        setLoading(true)
-        void loadProfile(session.user.id).finally(() => setLoading(false))
-      } else {
+    } = supabase.auth.onAuthStateChange((event, next) => {
+      const id = next?.user.id ?? null
+      setSession(next)
+      if (identity === id && event !== "USER_UPDATED") return
+      const changed = identity !== id
+      identity = id
+      const ticket = ++generation
+      setUser(next?.user ?? null)
+      if (changed) {
         setProfile(null)
         setProfileError(null)
         setPermissions({})
-        setLoading(false)
+        setLoading(Boolean(id))
       }
+      if (id)
+        queueMicrotask(() => {
+          if (ticket === generation) void hydrate(id, ticket)
+        })
     })
-
-    return () => subscription.unsubscribe()
+    return () => {
+      generation++
+      subscription.unsubscribe()
+    }
   }, [])
 
   const signIn = async (email: string, password: string) => {

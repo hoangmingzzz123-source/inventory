@@ -1,3 +1,4 @@
+import { useFaceApproval } from "../contexts/FaceApproval"
 import { usePagination } from "../components/Pagination"
 import { auditSummary, displayLabel } from "../lib/displayLabel"
 import { Edit, Plus, Search, Download, RefreshCw, MoreHorizontal, X, Check, Printer, ArrowRight, AlertTriangle, TrendingUp, TrendingDown, BarChart2, Package, Truck, CreditCard, DollarSign, BookOpen, ArrowLeftRight, Upload, FileDown, FileSpreadsheet, ShoppingCart, Layers, Trash2 } from "lucide-react"
@@ -2990,7 +2991,7 @@ function SettingField({ label, defaultVal, value, onChange, type = "text", hint 
     </div>
   )
 }
-function SaveBtn({ label, onSave }: { label: string; onSave?: () => void | Promise<void> }) {
+function SaveBtn({ label, onSave }: { label: string; onSave?: () => void | Promise<void | false> }) {
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
   return (
@@ -2999,7 +3000,7 @@ function SaveBtn({ label, onSave }: { label: string; onSave?: () => void | Promi
       onClick={async () => {
         setSaving(true)
         try {
-          await onSave?.()
+          if (await onSave?.() === false) return
           setSaved(true)
           setTimeout(() => setSaved(false), 2000)
         } catch (error: any) {
@@ -3016,6 +3017,7 @@ function SaveBtn({ label, onSave }: { label: string; onSave?: () => void | Promi
 }
 
 export function Settings() {
+  const authorize = useFaceApproval()
   const { t, lang } = useLang()
   const vi = lang === "vi"
   const { profile, can, user } = useAuth()
@@ -3118,7 +3120,9 @@ export function Settings() {
           {can("Administration", "update") ? (
             <SaveBtn label={t("saveSettings")} onSave={async () => {
               if (!company.name.trim()) throw new Error(vi ? "Tên công ty là bắt buộc" : "Company name is required")
-              const result = await upsertCompanySettings(company, { isDemo, orgId: profile?.org_id })
+              const permission = await authorize({ purpose: "company", reference: "Thông tin công ty và phương pháp giá vốn", payload: company })
+              if (permission === "cancelled") return false
+              const result = permission === "approved" ? { error: null } : await upsertCompanySettings(company, { isDemo, orgId: profile?.org_id })
               if (result.error) throw new Error(result.error.message ?? (vi ? "Không thể lưu thông tin công ty lên máy chủ" : "Could not save company settings to server"))
               saveCompanySettings(company, profile?.org_id)
               setLoadError(null)
@@ -3148,7 +3152,9 @@ export function Settings() {
           {can("Administration", "update") && <SaveBtn label={vi ? "Lưu mặc định báo giá" : "Save quotation defaults"} onSave={async () => {
             if (!quotationSettings.defaultTitle.trim()) throw new Error(vi ? "Tiêu đề báo giá là bắt buộc" : "Quotation title is required")
             if (quotationSettings.defaultValidityDays < 1 || quotationSettings.defaultValidityDays > 365) throw new Error(vi ? "Số ngày hiệu lực phải từ 1 đến 365" : "Validity days must be between 1 and 365")
-            const result = await upsertQuotationSettings(quotationSettings, { isDemo, orgId: profile?.org_id })
+            const permission = await authorize({ purpose: "defaults", reference: "Mẫu và điều khoản báo giá", payload: quotationSettings })
+            if (permission === "cancelled") return false
+            const result = permission === "approved" ? { error: null } : await upsertQuotationSettings(quotationSettings, { isDemo, orgId: profile?.org_id })
             if (result.error) throw new Error(result.error.message ?? String(result.error))
           }} />}
         </section>

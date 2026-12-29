@@ -2,6 +2,31 @@ import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
+
+// Ship only the three demo models. Their manifests require stable filenames.
+function faceAssets(): Plugin {
+  const root = path.resolve(import.meta.dirname, 'node_modules/@vladmandic/face-api')
+  const files = new Map<string,string>()
+  for (const model of ['tiny_face_detector_model','face_landmark_68_model','face_recognition_model']) {
+    for (const ext of ['-weights_manifest.json','.bin']) files.set('face-models/'+model+ext, path.join(root,'model',model+ext))
+  }
+  files.set('face-models/LICENSE.txt',path.join(root,'LICENSE'))
+  return {
+    name: 'local-face-models',
+    configureServer(server) {
+      server.middlewares.use((req,res,next) => {
+        const file = files.get((req.url ?? '').split('?')[0].slice(1))
+        if (!file) return next()
+        res.setHeader('Content-Type', file.endsWith('.json') ? 'application/json' : 'application/octet-stream')
+        res.end(readFileSync(file))
+      })
+    },
+    generateBundle() {
+      for (const [fileName, file] of files) this.emitFile({ type: 'asset', fileName, source: readFileSync(file) })
+    },
+  }
+}
 
 import siteConfiguration from './.figma/make/site.json' with { type: 'json' }
 
@@ -18,6 +43,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
+      faceAssets(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
       figmaErrorOverlayReplay(),

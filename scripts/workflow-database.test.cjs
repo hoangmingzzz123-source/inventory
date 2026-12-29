@@ -305,3 +305,176 @@ test("reset with fresh test MFA is scoped to the selected organization", async (
     1,
   )
 })
+
+test("face demo binds one anonymous match to one user, browser, purpose and exact settings payload", async () => {
+  await db.exec(
+    `create or replace function auth.jwt() returns jsonb language sql as $$select '{"session_id":"first"}'::jsonb$$;`,
+  )
+  const vector = Array(128).fill(0.1)
+  const phone = "a".repeat(64),
+    browser = "b".repeat(64)
+  const payload = { defaultTitle: "Đã xác thực", defaultValidityDays: 10 }
+  const staff = await run("select face_enroll('Demo','Tester',$1,true)", [
+    vector,
+  ])
+  const begin = (key, purpose = "defaults", values = payload) =>
+    run("select face_begin($1,$2,'ref','qr',$3,$4,$5)", [
+      staff,
+      purpose,
+      browser,
+      key,
+      values,
+    ])
+  const finish = (
+    id,
+    secret = browser,
+    purpose = "defaults",
+    values = payload,
+    cancel = false,
+  ) =>
+    run("select face_finish($1,$2,$3,$4,$5)", [
+      id,
+      secret,
+      purpose,
+      values,
+      cancel,
+    ])
+  const match = (key, sample = vector) =>
+    run("select face_match($1,$2)", [key, [vector, sample, vector]])
+  const { id: request } = await begin(phone)
+  assert.equal(await finish(request), "pending")
+  await assert.rejects(
+    run("select save_quotation_settings($1)", [payload]),
+    /approval required/,
+  )
+  await logout()
+  await db.exec("set role anon")
+  await assert.rejects(
+    run("select face_directory('admin')"),
+    /permission denied/,
+  )
+  await assert.rejects(
+    run("select embedding from face_demo.staff"),
+    /permission denied/,
+  )
+  assert.equal(
+    (await run("select face_prompt($1)", [phone])).purpose,
+    "defaults",
+  )
+  assert.equal(await match(phone), true)
+  assert.equal(await match(phone), false)
+  await assert.rejects(finish(request), /permission denied/)
+  await db.exec("reset role")
+  await login()
+  await assert.rejects(finish(request, phone))
+  await assert.rejects(finish(request, browser, "company"))
+  await assert.rejects(
+    finish(request, browser, "defaults", {
+      ...payload,
+      defaultValidityDays: 11,
+    }),
+  )
+  await db.exec(
+    `create or replace function auth.jwt() returns jsonb language sql as $$select '{"session_id":"second"}'::jsonb$$;`,
+  )
+  await assert.rejects(finish(request))
+  await db.exec(
+    `create or replace function auth.jwt() returns jsonb language sql as $$select '{"session_id":"first"}'::jsonb$$;`,
+  )
+  assert.equal(await finish(request), "approved")
+  assert.equal(await finish(request), "spent")
+  assert.equal(
+    await run("select default_title from quotation_settings where org_id=$1", [
+      org,
+    ]),
+    payload.defaultTitle,
+  )
+  const fail = "c".repeat(64),
+    expired = "d".repeat(64),
+    cancelled = "e".repeat(64)
+  const wrong = await begin(fail)
+  assert.equal(
+    await match(
+      fail,
+      vector.map((x) => -x),
+    ),
+    false,
+  )
+  assert.equal(await finish(wrong.id), "failed")
+  const stale = await begin(expired)
+  await db.query(
+    "update face_demo.requests set expires_at=now()-interval '1 minute' where id=$1",
+    [stale.id],
+  )
+  assert.equal(await match(expired), false)
+  assert.equal(await finish(stale.id), "expired")
+  const stop = await begin(cancelled)
+  assert.equal(
+    await finish(stop.id, browser, "defaults", payload, true),
+    "cancelled",
+  )
+  assert.equal(await match(cancelled), false)
+  const settings = {
+    name: "Test Co",
+    costingMethod: "FIFO",
+    address: "",
+    taxId: "",
+    phone: "",
+    email: "",
+    website: "",
+    representative: "",
+    englishName: "",
+    bankAccountName: "",
+    bankAccountNumber: "",
+    bankName: "",
+    bankBranch: "",
+  }
+  const k = "f".repeat(64)
+  const company = await begin(k, "company", settings)
+  assert.equal(await match(k), true)
+  assert.equal(
+    await finish(company.id, browser, "company", settings),
+    "approved",
+  )
+  await assert.rejects(
+    db.query("update company_settings set name='Unverified' where org_id=$1", [
+      org,
+    ]),
+    /approval required/,
+  )
+  const log = await run("select face_history()")
+  assert.equal(log.filter((row) => row.result === "approved").length, 2)
+  assert.equal(JSON.stringify(log).includes(phone), false)
+  await run("select face_revoke($1)", [staff])
+  assert.deepEqual(await run("select face_directory('admin')"), [])
+})
+
+test("face demo rejects non-admin enrollment, invalid vectors and revoked requests", async () => {
+  const v = Array(128).fill(0.1)
+  const enroll = (values, consent) =>
+    run("select face_enroll('Test','Staff',$1,$2)", [values, consent])
+  await assert.rejects(enroll(v, false), /Invalid enrollment/)
+  await assert.rejects(enroll([1], true), /Invalid enrollment/)
+  await assert.rejects(enroll(Array(128).fill(0), true), /Invalid enrollment/)
+  const member = await enroll(v, true)
+  await assert.rejects(enroll(v, true), /đăng ký/)
+  const a = "g".repeat(64),
+    b = "h".repeat(64)
+  await run("select face_begin($1,'quote_pdf','BG-001','camera',$2,$3,'{}')", [
+    member,
+    a,
+    b,
+  ])
+  assert.equal(await run("select face_prompt($1)", [b]), null)
+  await run("select face_revoke($1)", [member])
+  assert.equal(await run("select face_match($1,$2)", [b, [v, v, v]]), false)
+  await logout()
+  await db.query("update profiles set role='staff' where id=$1", [actor])
+  await login()
+  await assert.rejects(enroll(v, true), /Administrator required/)
+  await assert.rejects(run("select face_history()"), /Administrator required/)
+  await assert.rejects(
+    run("select face_directory('company')"),
+    /Permission denied/,
+  )
+})

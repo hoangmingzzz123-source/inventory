@@ -1,3 +1,4 @@
+import FaceApprovalProvider from "./contexts/FaceApproval"
 import { lazy, Suspense, useState, useEffect, useRef, type SyntheticEvent } from "react"
 import Sidebar from "./components/Sidebar"
 import Topbar from "./components/Topbar"
@@ -50,6 +51,8 @@ const Invoices = lazy(() => import("./screens/GenericList").then(module => ({ de
 const CustomerReceipts = lazy(() => import("./screens/GenericList").then(module => ({ default: module.CustomerReceipts })))
 const Payables = lazy(() => import("./screens/GenericList").then(module => ({ default: module.Payables })))
 const CashBook = lazy(() => import("./screens/GenericList").then(module => ({ default: module.CashBook })))
+const FaceAdmin = lazy(() => import("./screens/FaceAdmin"))
+const PhoneApproval = lazy(() => import("./screens/PhoneApproval"))
 const SystemDemo = lazy(() => import("./screens/SystemDemo"))
 
 export type ToastPayload = { msg: string; type: "success" | "error" | "info" }
@@ -83,6 +86,7 @@ const breadcrumbKeys: Record<string, string[]> = {
   reports:            ["reports"],
   users:              ["administration", "users"],
   roles:              ["administration", "roles"],
+  "face-admin":       ["administration", "faceAdmin"],
   "audit-logs":       ["administration", "auditLogs"],
   settings:           ["settings"],
   notifications:      ["notifications"],
@@ -132,7 +136,12 @@ function AppInner() {
   const { t, lang } = useLang()
   const { user, profile, signOut, can } = useAuth()
   const { isDemo, setDemo } = useDemo()
-  const initialScreen = new URLSearchParams(window.location.search).get("screen") || "dashboard"
+  const screenKey = `inventory:screen:${profile?.org_id ?? "demo"}:${user?.id ?? "visitor"}`
+  const [initialScreen] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get("screen")
+    if (requested && isScreenFeatureEnabled(requested)) return requested
+    try { return sessionStorage.getItem(screenKey) || "dashboard" } catch { return "dashboard" }
+  })
   const [active, setActive] = useState(initialScreen)
   const navigationHistory = useRef<string[]>([initialScreen])
   const [visitedScreens, setVisitedScreens] = useState<string[]>([initialScreen])
@@ -252,6 +261,7 @@ function AppInner() {
   }
   const canAccess = (screen: string) => {
     if (!isScreenFeatureEnabled(screen)) return false
+    if (screen === "face-admin") return Boolean(user && role === "admin")
     if (screen === "system-demo") return showSystemDemo
     if (!user) return true
     if (role === "admin") return true
@@ -276,6 +286,14 @@ function AppInner() {
   }, [active, user, role, lang, profile, can, showSystemDemo])
 
   useEffect(() => {
+    try {
+      sessionStorage.setItem(screenKey, active)
+      const url = new URL(location.href)
+      if (url.searchParams.has("screen") && url.searchParams.get("screen") !== active) {
+        url.searchParams.set("screen", active)
+        history.replaceState(history.state, "", url)
+      }
+    } catch { /* Storage is optional. */ }
     setVisitedScreens(previous => previous.includes(active) ? previous : [...previous, active])
   }, [active])
 
@@ -325,6 +343,7 @@ function AppInner() {
       case "transfer":         return canAccess("transfer") ? <InventoryTransfer /> : null
       case "audit-logs":       return canAccess("audit-logs") ? <AuditLogs /> : null
       case "reports":          return canAccess("reports") ? <Reports /> : null
+      case "face-admin":       return active === screen && canAccess(screen) ? <FaceAdmin /> : null
       case "settings":         return canAccess("settings") ? <Settings /> : null
       case "users":            return canAccess("users") ? <Users /> : null
       case "roles":            return canAccess("roles") ? <Roles /> : null
@@ -443,7 +462,7 @@ function AppInner() {
 }
 
 function AppGate() {
-  const { session, profileError, loading, signOut } = useAuth()
+  const { session, profile, profileError, loading, signOut } = useAuth()
   const qs = window.location.search
   const isDemoRequested = qs.includes("demo=true")
   const isAuthRequested = qs.includes("auth") || qs.includes("login")
@@ -484,18 +503,23 @@ function AppGate() {
   }
 
   // Show auth screen when explicitly requested (?auth / ?login) or when not demo and no query string and not logged in
-  if (!session && (isAuthRequested || (!isDemoRequested && qs === ""))) {
+  if (!session && (isAuthRequested || !isDemoRequested)) {
     return <AuthScreen />
   }
 
   return (
     <NotificationProvider>
-      <AppInner />
+      <FaceApprovalProvider key={`${session?.user.id}:${profile?.org_id}`}>
+        <AppInner />
+      </FaceApprovalProvider>
     </NotificationProvider>
   )
 }
 
 export default function App() {
+  if (new URLSearchParams(location.search).get("face") === "1") {
+    return <AppErrorBoundary><Suspense fallback={<p className="p-6">Đang mở xác thực…</p>}><PhoneApproval /></Suspense></AppErrorBoundary>
+  }
   return (
     <AppErrorBoundary>
       <ThemeProvider>

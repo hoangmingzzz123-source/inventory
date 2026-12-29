@@ -1,3 +1,4 @@
+import { useFaceApproval } from "../contexts/FaceApproval"
 import { usePagination } from "../components/Pagination"
 import { displayLabel } from "../lib/displayLabel"
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
@@ -374,6 +375,7 @@ function QuotationPreviewModal({ model, logo, vi, canExport, onClose, onExport }
 function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSave, canExport = true, onLoadLookup, onLookupProducts, onLoadReference, onLoadReferencePage }: { onClose: () => void; vi: boolean, mode?: "create" | "edit" | "view", initialData?: any, onSave?: (data: any) => void, canExport?: boolean; onLoadLookup: QuotationLookupLoader; onLookupProducts?: (categoryId: string, warehouseId: string) => Promise<ProductOption[]>; onLoadReference?: QuotationReferenceLoader; onLoadReferencePage?: QuotationReferencePageLoader }) {
   const { profile } = useAuth()
   const { isDemo } = useDemo()
+  const authorize = useFaceApproval()
   const [customerId, setCustomerId] = useState(initialData?.customer_id || "")
   const [selectedCustomer, setSelectedCustomer] = useState<QuotationLookupOption | null>(initialData?.customer_id ? {
     value: initialData.customer_id,
@@ -800,6 +802,12 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
 
   const exportPreview = async (format: "xlsx" | "pdf") => {
     if (!previewModel) return
+    const permission = await authorize({
+      purpose: format === "xlsx" ? "quote_xlsx" : "quote_pdf",
+      reference: previewModel.quotationNumber,
+      payload: { number: previewModel.quotationNumber, id: previewModel.quotationId, version: previewModel.quotationVersion, total: previewModel.totals.grandTotal },
+    })
+    if (permission === "cancelled") return
     if (previewModel.quotationId && previewModel.quotationVersion > 0) {
       const result = await assertQuotationVersion(previewModel.quotationId, previewModel.quotationVersion, { isDemo, orgId: profile?.org_id })
       if (result.error) {
@@ -1363,6 +1371,7 @@ export default function Quotations() {
   const vi = lang === "vi"
   const [data, setData] = useState<any[]>([])
   const { isDemo } = useDemo()
+  const authorize = useFaceApproval()
   const { profile, can } = useAuth()
   const lookupPageCacheRef = useRef(new Map<string, Promise<AsyncSelectPage<QuotationLookupOption>>>())
 
@@ -1492,7 +1501,11 @@ export default function Quotations() {
     ? ["Số báo giá", "Khách hàng", "Ngày lập", "Hiệu lực đến", "Tổng tiền", "Trạng thái"]
     : ["Quotation number", "Customer", "Date", "Valid Until", "Total", "Status"]
 
-  const exportData = () => {
+  const exportData = async () => {
+    const permission = await authorize({
+      purpose: "quote_list", reference: `${filteredData.length} báo giá`, payload: { count: filteredData.length, search: normalizedSearch },
+    })
+    if (permission === "cancelled") return
     const rows = filteredData.map(q => [q.quotation_number, q.customer_name, q.date, q.valid_until, q.total, q.status])
     exportXlsx("Quotations", heads, rows)
   }

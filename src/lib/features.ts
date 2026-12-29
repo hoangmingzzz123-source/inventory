@@ -39,6 +39,7 @@ export const screenFeatures: Readonly<Record<string, boolean>> = {
   cashbook: true,
   reports: true,
   users: true,
+  "face-admin": true,
   roles: true,
   "audit-logs": true,
   settings: true,

@@ -1,3 +1,4 @@
+import SidebarMap from "../components/SidebarMap"
 import { useState } from "react"
 import { ArrowDown, ArrowLeftRight, ArrowUpRight, BarChart3, BookOpen, CheckCircle2, ChevronDown, ClipboardList, CreditCard, FileText, Package, Search, ShieldCheck, ShoppingCart, Truck, Warehouse } from "lucide-react"
 import { useLang } from "../i18n/LangContext"
@@ -12,6 +13,7 @@ type GuideProps = {
 export default function UserGuide({ canAccess, onNavigate, destinations }: GuideProps) {
   const { lang } = useLang()
   const vi = lang === "vi"
+  const [mapMode, setMapMode] = useState(false)
   const [detailed, setDetailed] = useState(false)
   const [search, setSearch] = useState("")
   const query = normalizeSearch(search)
@@ -23,6 +25,7 @@ export default function UserGuide({ canAccess, onNavigate, destinations }: Guide
   { icon: <ArrowLeftRight size={17} />, title: vi ? "5. Điều chỉnh, chuyển kho và trả hàng" : "5. Adjustments, transfers, and returns", items: vi ? ["Điều chỉnh ghi nhận phần chênh lệch giữa tồn thực tế và sổ kho.", "Chuyển kho tạo đồng thời một dòng xuất và một dòng nhập có cùng tham chiếu.", "Dùng đảo phiếu hoặc phiếu trả để giữ nguyên lịch sử thay vì xóa chứng từ đã hoàn tất."] : ["Adjustments record the difference between physical and ledger stock.", "Transfers create matching outbound and inbound movements under one reference.", "Use reversals or returns to preserve history instead of deleting completed documents."], screens: ["adjustment", "transfer", "purchase-return"] },
   { icon: <CreditCard size={17} />, title: vi ? "6. Công nợ và dòng tiền" : "6. Balances and cash flow", items: vi ? ["Phiếu giao hàng tạo hóa đơn và công nợ khách hàng tương ứng.", "Ghi nhận thu hoặc chi từ đúng chứng từ nguồn. hệ thống không cho vượt số dư còn lại.", "Đối chiếu phải thu, phải trả và sổ quỹ trong màn hình Tài chính và Báo cáo."] : ["A delivery creates its linked invoice and customer balance.", "Record receipts or payments against the source document. amounts cannot exceed the outstanding balance.", "Reconcile receivables, payables, and the cash book from Finance and Reports."], screens: ["receivable", "payable", "customer-receipt", "supplier-payment", "cashbook"] },
   { icon: <ShieldCheck size={17} />, title: vi ? "7. Người dùng, quyền và kiểm toán" : "7. Users, permissions, and audit", items: vi ? ["Quản trị viên tạo liên kết mời theo email và vai trò. liên kết hết hạn sau 7 ngày.", "Cấu hình quyền xem, tạo, sửa, xóa, duyệt và xuất dữ liệu theo từng vai trò.", "Theo dõi thay đổi nghiệp vụ trong Nhật ký kiểm toán. không chia sẻ tài khoản giữa nhiều người."] : ["Administrators create email- and role-bound invitation links that expire after 7 days.", "Configure view, create, update, delete, approve, and export permissions for each role.", "Review business changes in Audit Logs and never share accounts between people."], screens: ["users", "roles", "audit-logs"] },
+  { icon: <ShieldCheck size={17} />, title: vi ? "8. Xác thực khuôn mặt (demo)" : "8. Face verification demo", items: vi ? ["Admin chọn Quản trị → Xác thực khuôn mặt, nhập họ tên và chức vụ, xác nhận đồng ý rồi đăng ký bằng camera.", "Khi xuất báo giá hoặc lưu thông tin công ty, mặc định báo giá, chọn người xác thực. Nhìn thẳng, nghiêng đầu theo hướng dẫn rồi nhìn thẳng lại.", "Nếu không có camera, quét QR trên điện thoại trong 3 phút. Giữ cửa sổ gốc mở. Điện thoại không cần đăng nhập.", "Admin xem lịch sử hoặc thu hồi mẫu tại màn hình đăng ký. Thu hồi người cuối cùng sẽ tắt bản demo."] : ["Admin enrolls a consenting employee by name, title and camera.", "For quotation exports and settings changes, select a verifier and follow the prompts.", "Scan the QR within 3 minutes without logging in on the phone.", "Admins can view history and revoke templates. Removing the last one turns off the demo."], screens: ["face-admin","settings","quotations"] },
   ]
   const matches = topics.filter(topic => normalizeSearch([topic.title, ...topic.items].join(" ")).includes(query))
 
@@ -55,6 +58,13 @@ export default function UserGuide({ canAccess, onNavigate, destinations }: Guide
           <Search size={16} />{vi ? "Tra cứu theo nghiệp vụ" : "Browse topics"}
         </button>
         <section className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5">
+          <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+            {[false,true].map(mode => <button key={String(mode)} aria-pressed={mode===mapMode} onClick={()=>setMapMode(mode)}
+              className="min-h-10 rounded-lg px-2 text-xs font-semibold text-slate-600 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm">
+              {mode ? (vi?"Liên kết sidebar":"Sidebar map") : (vi?"Luồng nghiệp vụ":"Workflow")}
+            </button>)}
+          </div>
+          {mapMode ? <SidebarMap destinations={destinations} onNavigate={onNavigate} vi={vi}/> : <>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-semibold">{vi ? "Sơ đồ luồng hệ thống" : "System workflow"}</h2>
             <div className="flex rounded-xl bg-slate-100 p-1">
@@ -89,6 +99,7 @@ export default function UserGuide({ canAccess, onNavigate, destinations }: Guide
             {arrow}
             {step("reports", BarChart3, vi ? "Kiểm tra báo cáo" : "Review reports", vi ? "Lọc theo kỳ, kho và sản phẩm để kiểm tra tồn cuối và doanh thu." : "Filter by date, warehouse and product to review closing stock and revenue.")}
           </div>
+          </>}
         </section>
         <section id="guide-topics" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
           <h2 className="font-semibold">{vi ? "Tra cứu theo nghiệp vụ" : "Browse topics"}</h2>

@@ -3,7 +3,7 @@ import {
   DollarSign, BarChart2, Settings, Shield, ChevronRight,
   ChevronDown, Box, Users, Truck, Tag, Layers, ArrowLeftRight,
   ClipboardList, FileText, Receipt, CreditCard, UserCog,
-  KeyRound, ScrollText, Boxes, X, BookOpen, PlayCircle,
+  ScanFace, KeyRound, ScrollText, Boxes, X, BookOpen, PlayCircle,
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useAuth } from "../contexts/AuthContext"
@@ -70,6 +70,7 @@ const navItems: NavItem[] = [
     children: [
       { id: "users", labelKey: "users", icon: <UserCog size={14} /> },
       { id: "roles", labelKey: "roles", icon: <KeyRound size={14} /> },
+      { id: "face-admin", labelKey: "faceAdmin", icon: <ScanFace size={14} /> },
       { id: "audit-logs", labelKey: "auditLogs", icon: <ScrollText size={14} /> },
     ]
   },
