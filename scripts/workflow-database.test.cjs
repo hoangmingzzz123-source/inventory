@@ -266,6 +266,30 @@ test("cancellation zeroes unused commitments and preserves partially paid POs", 
   assert.equal(Number(order.outstanding_amount), 250000)
   assert.equal((await errors()).purchase_payment_mismatches, 0)
 })
+test("category import scopes consent and rolls back units and categories together", async () => {
+  const load = (categories, units = [], target = org) =>
+    run("select import_categories_with_units($1,$2::text[],$3)", [JSON.stringify(categories), units, target])
+  const first = {code: "DM-000001", name: "Bolt", default_unit: "Túi", has_vat: true, default_vat_rate: 10}
+  const second = {...first, code: "DM-000002", name: "Washer", default_unit: "túi"}
+  const unitCount = () => run("select count(*)::int from units where org_id=$1 and name_vi='Túi'", [org])
+  await assert.rejects(load([first], ["Túi"], id("d")), /organization context/)
+  await assert.rejects(load([first]), /data row 1: Unit/)
+  await assert.rejects(load([first, {...second, name: ""}], ["Túi"]), /data row 2: Category name/)
+  assert.equal(await unitCount(), 0)
+  assert.equal(await run("select count(*)::int from categories where code='DM-000001'"), 0)
+  assert.deepEqual(await load([first, second], ["Túi","unused"]), {imported: 2, created_units: 1})
+  assert.equal(await unitCount(), 1)
+  assert.equal(await run("select count(distinct default_unit_id)::int from categories where code like 'DM-%' and default_vat_rate=10"), 1)
+  assert.equal(await run("select count(*)::int from units where name_vi='unused'"), 0)
+  await assert.rejects(load([first], ["Túi"]), /data row 1: code already exists/)
+  await db.query("update units set status='Inactive' where org_id=$1 and name_vi='Túi'", [org])
+  await assert.rejects(load([{...first, code: "OTHER"}], ["Túi"]), /data row 1: Unit/)
+  assert.equal(await unitCount(), 1)
+  await logout()
+  await assert.rejects(load([first]), /organization context/)
+  await login()
+})
+
 test("admin without a recent second factor cannot reset the organization", async () => {
   await assert.rejects(
     run("select reset_organization_data($1)", [org]),

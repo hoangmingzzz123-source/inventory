@@ -1,3 +1,4 @@
+import type { CategoryReferences } from "./categoryImport"
 import { displayLabel } from "./displayLabel"
 /**
  * Data service — returns mock data in demo mode, Supabase data in live mode.
@@ -1395,9 +1396,28 @@ export async function upsertCategory(payload: Record<string, unknown>, { isDemo,
   return { error }
 }
 
-export async function bulkUpsertCategories(payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx) {
-  if (isDemo) return { error: null }
-  if (!orgId) return { error: new Error("Authenticated organization is required") }
+// Do not depend on the filtered 20-row list. Load only identity and status fields.
+export async function fetchCategoryReferences({ isDemo, orgId }: Ctx): Promise<CategoryReferences> {
+  if (isDemo) return { categories: mock.categories, units: mock.units }
+  if (!orgId) throw new Error("Authenticated organization is required")
+  const [categories, units] = await Promise.all([
+    allPages<CategoryReferences["categories"][number]>((from, to) =>
+      supabase.from("categories").select("code,name_vi,default_unit", { count: "exact" })
+        .eq("org_id", orgId).order("id").range(from, to)),
+    allPages<CategoryReferences["units"][number]>((from, to) =>
+      supabase.from("units").select("code,name_vi,name_en,status,source", { count: "exact" })
+        .eq("org_id", orgId).order("id").range(from, to)),
+  ])
+  return { categories, units }
+}
+
+export async function bulkUpsertCategories(payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx, newUnits: string[] = []) {
+  if (isDemo) {
+    for (const name of newUnits) demoUpsert(mock.units, { code: name.toUpperCase(), name_vi: name, name_en: name, status: "Active" })
+    for (const row of payloads) demoUpsert(mock.categories, { ...row, name_vi: row.name, name_en: row.name })
+    return { error: null, createdUnits: newUnits.length }
+  }
+  if (!orgId) return { error: new Error("Authenticated organization is required"), createdUnits: 0 }
   const rows = payloads.map(payload => {
     const hasVat = normalizeBooleanInput(payload.has_vat)
     return {
@@ -1411,8 +1431,10 @@ export async function bulkUpsertCategories(payloads: Record<string, unknown>[], 
       default_vat_rate: hasVat ? toNumber(payload.default_vat_rate) : 0,
     }
   })
-  const { error } = await (supabase as any).rpc("import_category_defaults", { p_rows: rows })
-  return { error }
+  const { data, error } = await (supabase as any).rpc("import_categories_with_units", {
+    p_rows: rows, p_new_units: newUnits, p_org_id: orgId,
+  })
+  return { error, createdUnits: Number(data?.created_units ?? 0) }
 }
 
 export async function deleteCategory(id: string, { isDemo }: Ctx) {

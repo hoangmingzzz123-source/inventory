@@ -1,3 +1,5 @@
+import { categoryServerError, type MappedRow, buildCategoryPreview, categoryImportAliases, categoryTemplateHeaders, type ImportPreviewRow, type CategoryReferences, type VatMode } from "../lib/categoryImport"
+import ImportReview from "../components/ImportReview"
 import { useFaceApproval } from "../contexts/FaceApproval"
 import { usePagination } from "../components/Pagination"
 import { auditSummary, displayLabel } from "../lib/displayLabel"
@@ -7,9 +9,9 @@ import StatusBadge from "../components/StatusBadge"
 import { customers, suppliers, warehouses, salesOrders, inventoryBalance, auditLogs, stockLedger } from "../data/mockData"
 import { useDemo } from "../contexts/DemoContext"
 import { useAuth } from "../contexts/AuthContext"
-import { fetchCategories, fetchBrands, fetchCustomers, fetchSuppliers, fetchUnits, fetchWarehouses, fetchGoodsReceipts, fetchInventoryBalance, fetchInventoryLedger, fetchInventoryAdjustments, fetchInventoryTransfers, fetchSalesOrders, fetchPurchaseOrders, fetchProducts, fetchDeliveryNotes, fetchSalesReturns, fetchInvoices, fetchCashBook, fetchFinanceTransactions, fetchAuditEvents, fetchRoles, fetchRolePermissions, fetchCompanySettings, fetchQuotationSettings, fetchUsers, fetchPurchaseReturns, fetchLookup, fetchAllMasterRows, fetchMasterDataPage, fetchQuotations, deliverQuotationAllocation, upsertCompanySettings, upsertQuotationSettings, upsertCategory, deleteCategory, bulkUpsertCategories, upsertBrand, deleteBrand, bulkUpsertBrands, upsertUnit, deleteUnit, bulkUpsertUnits, recordFinanceTransaction, upsertCustomer, deleteCustomer, upsertSupplier, deleteSupplier, upsertWarehouse, deleteWarehouse, bulkUpsertCustomers, bulkUpsertSuppliers, bulkUpsertWarehouses, upsertRole, deleteRole, upsertRolePermission, updateUserRole, createOrganizationInvitation, createPurchaseReturn, reversePurchaseReturn, upsertInventoryAdjustment, upsertInventoryTransfer, reverseInventoryAdjustment, reverseInventoryTransfer, upsertSalesOrder, deliverSalesOrder, reverseDeliveryNote, createSalesReturn, reverseSalesReturn, type LookupKind, type MasterDataEntity } from "../lib/dataService"
+import { fetchCategoryReferences, fetchCategories, fetchBrands, fetchCustomers, fetchSuppliers, fetchUnits, fetchWarehouses, fetchGoodsReceipts, fetchInventoryBalance, fetchInventoryLedger, fetchInventoryAdjustments, fetchInventoryTransfers, fetchSalesOrders, fetchPurchaseOrders, fetchProducts, fetchDeliveryNotes, fetchSalesReturns, fetchInvoices, fetchCashBook, fetchFinanceTransactions, fetchAuditEvents, fetchRoles, fetchRolePermissions, fetchCompanySettings, fetchQuotationSettings, fetchUsers, fetchPurchaseReturns, fetchLookup, fetchAllMasterRows, fetchMasterDataPage, fetchQuotations, deliverQuotationAllocation, upsertCompanySettings, upsertQuotationSettings, upsertCategory, deleteCategory, bulkUpsertCategories, upsertBrand, deleteBrand, bulkUpsertBrands, upsertUnit, deleteUnit, bulkUpsertUnits, recordFinanceTransaction, upsertCustomer, deleteCustomer, upsertSupplier, deleteSupplier, upsertWarehouse, deleteWarehouse, bulkUpsertCustomers, bulkUpsertSuppliers, bulkUpsertWarehouses, upsertRole, deleteRole, upsertRolePermission, updateUserRole, createOrganizationInvitation, createPurchaseReturn, reversePurchaseReturn, upsertInventoryAdjustment, upsertInventoryTransfer, reverseInventoryAdjustment, reverseInventoryTransfer, upsertSalesOrder, deliverSalesOrder, reverseDeliveryNote, createSalesReturn, reverseSalesReturn, type LookupKind, type MasterDataEntity } from "../lib/dataService"
 import { useLang } from "../i18n/LangContext"
-import { exportRowsToExcel, importFromExcel, sanitizeSpreadsheetCell, saveExcelWorkbook } from "../lib/excelUtils"
+import { normalizeHeader as normalizeImportHeader, exportRowsToExcel, importFromExcel, sanitizeSpreadsheetCell, saveExcelWorkbook } from "../lib/excelUtils"
 import { getVietnameseImportHeader } from "../lib/importTemplates"
 import { defaultQuotationSettings, loadCompanySettings, saveCompanySettings, type CompanySettings, type QuotationSettings } from "../lib/companySettings"
 import { formatDateKeyUtc7, formatDateTimeUtc7 } from "../lib/dateUtils"
@@ -33,29 +35,11 @@ import OrganizationDataResetDialog from "../components/OrganizationDataResetDial
 const fmt = formatQuantity
 const money = formatVnd
 
-type ImportPreviewRow = {
-  rowIndex: number
-  row: Record<string, any>
-  keyValue: string
-  issues: string[]
-  isDuplicate: boolean
-}
-
 function getImportKeyField(cols: string[]) {
   return cols.includes("code") ? "code" : (cols.includes("id") ? "id" : cols[0])
 }
 
 type ImportColumnAliases = Record<string, string[]>
-
-function normalizeImportHeader(value: unknown) {
-  return String(value ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/gi, "d")
-    .replace(/[^a-z0-9]+/gi, " ")
-    .trim()
-    .toLowerCase()
-}
 
 function mapRowToColumns(raw: Record<string, any>, cols: string[], aliases: ImportColumnAliases = {}, templateHeaders: Record<string, string> = {}) {
   const lowerKeys = Object.keys(raw).reduce<Record<string, string>>((acc, k) => ({
@@ -119,24 +103,62 @@ function escapeHtml(value: string | number) {
 }
 
 // --- Import Modal ---
-export function ImportModal({ onClose, filename, cols, lang, existingKeys, onImportRows, columnAliases = {}, templateHeaders = {}, normalizeRow, validateRow }: { onClose: () => void; filename: string; cols: string[]; lang: string; existingKeys?: string[]; onImportRows?: (rows: any[]) => Promise<void>; columnAliases?: ImportColumnAliases; templateHeaders?: Record<string, string>; normalizeRow?: (row: Record<string, any>) => Record<string, any>; validateRow?: (row: Record<string, any>, rowIndex: number) => string[] }) {
+export function ImportModal({ onClose, filename, cols, lang, existingKeys, onImportRows, columnAliases = {}, templateHeaders = {}, normalizeRow, validateRow }: { onClose: () => void; filename: string; cols: string[]; lang: string; existingKeys?: string[]; onImportRows?: (rows: any[], newUnits?: string[]) => Promise<void>; columnAliases?: ImportColumnAliases; templateHeaders?: Record<string, string>; normalizeRow?: (row: Record<string, any>) => Record<string, any>; validateRow?: (row: Record<string, any>, rowIndex: number) => string[] }) {
   const [dragging, setDragging] = useState(false)
   const [file, setFile] = useState<File | null>(null)
-  const [previewRows, setPreviewRows] = useState<ImportPreviewRow[]>([])
+  const vi = lang === "vi"
+  const { isDemo } = useDemo()
+  const { profile } = useAuth()
+  const scope = isDemo ? "demo" : profile?.org_id
+  const category = filename === "categories"
+  const [otherRows, setOtherRows] = useState<ImportPreviewRow[]>([])
+  const [batch, setBatch] = useState<{input: MappedRow[]; refs: CategoryReferences; scope?: string} | null>(null)
+  const [allowUnits, setAllowUnits] = useState(false)
+  const [vatMode, setVatMode] = useState<VatMode>("undecided")
+  const [failure, setFailure] = useState<{message: string; rowIndex?: number} | null>(null)
+  const preview = useMemo(() => batch ? buildCategoryPreview(batch.input, batch.refs, vatMode, lang)
+    : {rows: otherRows, newUnits: [] as string[]}, [batch, otherRows, vatMode, lang])
+  const previewRows = failure?.rowIndex ? preview.rows.map(r => r.rowIndex === failure.rowIndex
+    ? {...r, issues: [...r.issues, failure.message]} : r) : preview.rows
+  const missingConsent = preview.newUnits.length > 0 && !allowUnits
+  const missingVat = vatMode === "undecided" && previewRows.some(r => r.ambiguousVat)
+  const invalid = previewRows.some(r => r.issues.length > 0 || r.isDuplicate)
+  const scopeChanged = batch && scope !== batch.scope
+  const blocked = !previewRows.length || missingConsent || missingVat || invalid || !!scopeChanged
+  const locked = useRef(false)
   const [processing, setProcessing] = useState(false)
   const [parseError, setParseError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const parseFile = async (file: File) => {
+    if (locked.current) return
+    locked.current = true
+    setFile(file)
+    setBatch(null)
+    setOtherRows([])
+    setFailure(null)
+    setAllowUnits(false)
+    setVatMode("undecided")
     setParseError(null)
     try {
       setProcessing(true)
+      if (file.size > 10 * 1024 * 1024) throw new Error(vi ? "File vượt quá 10 MB" : "File exceeds 10 MB")
       const expectedHeaders = cols.flatMap(column => [
         column,
         templateHeaders[column] ?? getVietnameseImportHeader(column),
         ...(columnAliases[column] ?? []),
       ]).filter(Boolean)
-      const parsed = await importFromExcel(file, expectedHeaders)
+      const parsed = await importFromExcel(file, expectedHeaders, category)
+      if (!parsed.length) throw new Error(vi ? "File không có dòng dữ liệu" : "No data rows in file")
+      if (category) {
+        const input = parsed.map((raw, i) => ({
+          rowIndex: Number(raw.__rowNumber ?? i + 2),
+          row: mapRowToColumns(raw, cols, columnAliases, templateHeaders),
+        }))
+        const refs = await fetchCategoryReferences({ isDemo, orgId: profile?.org_id })
+        setBatch({input, refs, scope})
+        return
+      }
       const keyField = getImportKeyField(cols)
       const keyLabel = templateHeaders[keyField] ?? getVietnameseImportHeader(keyField)
       const existingSet = new Set((existingKeys ?? []).map(k => String(k).trim().toLowerCase()))
@@ -165,58 +187,61 @@ export function ImportModal({ onClose, filename, cols, lang, existingKeys, onImp
           isDuplicate,
         }
       })
-      setPreviewRows(rows)
+      setOtherRows(rows)
     } catch (err) {
       if (import.meta.env.DEV) console.error(err)
-      setPreviewRows([])
-      setParseError(lang === "vi" ? "Lỗi khi đọc file" : "Failed to read file")
+      const detail = (err as Error)?.message
+      setParseError([vi ? "Không thể đọc hoặc đối chiếu file" : "Unable to read or check file", detail].filter(Boolean).join(" · "))
     } finally {
       setProcessing(false)
+      locked.current = false
     }
   }
 
   const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault(); setDragging(false)
+    e.preventDefault()
+    setDragging(false)
     const f = e.dataTransfer.files[0]
-    if (f && (f.name.endsWith(".csv") || f.name.endsWith(".xlsx"))) {
-      setFile(f)
-      parseFile(f)
-    }
-  }
-
-  const handleFileChange = (file: File | null) => {
-    setFile(file)
-    if (file) parseFile(file)
-    else setPreviewRows([])
+    if (f) void parseFile(f)
   }
 
   const runImport = async () => {
-    if (!file || !onImportRows) return showAppToast(lang === "vi" ? "Chưa có chức năng import" : "Import handler not provided")
-    if (previewRows.length === 0) return showAppToast(lang === "vi" ? "Chưa có dữ liệu để nhập" : "No data to import")
-    if (previewRows.some(r => r.issues.length > 0 || r.isDuplicate)) return showAppToast(lang === "vi" ? "Vui lòng sửa các lỗi trước khi import" : "Please fix the errors before importing")
+    if (!file || !onImportRows || blocked || locked.current) return
+    locked.current = true
+    setProcessing(true)
+    setFailure(null)
     try {
-      setProcessing(true)
-      await onImportRows(previewRows.map(r => r.row))
+      await onImportRows(previewRows.map(r => r.row), allowUnits ? preview.newUnits : [])
       onClose()
     } catch (err) {
-      if (import.meta.env.DEV) console.error(err)
-      showAppToast(lang === "vi" ? "Lỗi khi import dữ liệu" : "Failed to import data")
-    } finally { setProcessing(false) }
+      const message = (err as Error)?.message || (vi ? "Lỗi khi nhập dữ liệu" : "Failed to import data")
+      setFailure(category ? categoryServerError(message, previewRows, lang) : {message})
+    } finally {
+      locked.current = false
+      setProcessing(false)
+    }
   }
+  const downloadErrors = () => {
+    const issues = previewRows.filter(r => r.issues.length)
+    exportCsv(filename + "_errors",
+      vi ? ["Dòng gốc", "Mã xem trước", "Tên", "Đơn vị tính", "Lỗi"] : ["Source row", "Preview code", "Name", "Unit", "Issues"],
+      issues.map(r => [r.rowIndex, r.keyValue, String(r.row.name ?? ""), String(r.row.default_unit ?? ""), r.issues.join(" • ")]))
+  }
+  const close = () => { if (!locked.current) onClose() }
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden" onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-2 sm:p-4" onClick={close}>
+      <div role="dialog" aria-modal="true" aria-label={vi ? "Nhập dữ liệu từ file" : "Import from File"} className={`flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ${file ? "max-w-2xl" : "max-w-md"}`} onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b" style={{ borderColor: "var(--border)" }}>
           <h2 className="text-sm font-semibold text-slate-900">
             {lang === "vi" ? "Nhập dữ liệu từ file" : "Import from File"}
           </h2>
-          <button onClick={onClose} className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"><X size={14} /></button>
+          <button aria-label={vi ? "Đóng" : "Close"} disabled={processing} onClick={close} className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"><X size={14} /></button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="min-h-0 space-y-3 overflow-y-auto p-3 sm:p-5">
           {/* Step 1: Download template */}
-          <div className="rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
+          {!file && <div className="rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
             <div className="flex items-start gap-3">
               <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0">
                 <FileDown size={15} className="text-blue-600" />
@@ -251,104 +276,47 @@ export function ImportModal({ onClose, filename, cols, lang, existingKeys, onImp
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Step 2: Upload file */}
-          <div className="rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center flex-shrink-0">
-                <Upload size={15} className="text-emerald-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-slate-800 mb-0.5">
-                  {lang === "vi" ? "Bước 2: Upload file dữ liệu" : "Step 2: Upload Data File"}
-                </div>
-                <div
-                  onDragOver={e => { e.preventDefault(); setDragging(true) }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={handleDrop}
-                  onClick={() => fileRef.current?.click()}
-                  className={`mt-2 border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition-all ${dragging ? "border-blue-400 bg-blue-50" : file ? "border-emerald-400 bg-emerald-50" : "border-slate-200 hover:border-blue-300 hover:bg-slate-50"}`}
-                >
-                  <input ref={fileRef} type="file" accept=".csv,.xlsx" className="hidden"
-                    onChange={e => e.target.files?.[0] && handleFileChange(e.target.files[0])} />
-                  {file ? (
-                    <>
-                      <FileSpreadsheet size={20} className="text-emerald-500 mx-auto mb-1" />
-                      <div className="text-xs font-semibold text-emerald-700">{file.name}</div>
-                      <div className="text-[10px] text-emerald-500 mt-0.5">{(file.size / 1024).toFixed(1)} KB</div>
-                    </>
-                  ) : (
-                    <>
-                      <Upload size={20} className="text-slate-300 mx-auto mb-1" />
-                      <div className="text-xs text-slate-500">
-                        {lang === "vi" ? "Kéo thả file vào đây hoặc" : "Drag & drop or"}{" "}
-                        <span className="text-blue-600 font-medium">{lang === "vi" ? "chọn file" : "browse"}</span>
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">CSV, XLSX — {lang === "vi" ? "tối đa" : "max"} 10MB</div>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          </div>}
+          {category && !file && <p className="text-xs leading-5 text-slate-600">{vi
+            ? "Để trống mã để hệ thống tự cấp. Bạn có thể tạo đơn vị tính còn thiếu sau khi xem trước. Với VAT 10%, nhập 10 hoặc 10%."
+            : "Leave codes blank to generate them. Review missing units before creating them. For 10% VAT, enter 10 or 10%."}</p>}
+          <input ref={fileRef} type="file" accept=".csv,.xlsx" disabled={processing} className="hidden"
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void parseFile(f) }} />
+          <button type="button" disabled={processing}
+            onDragOver={e => { e.preventDefault(); setDragging(true) }}
+            onDragLeave={() => setDragging(false)} onDrop={handleDrop} onClick={() => fileRef.current?.click()}
+            className={`flex w-full items-center justify-center gap-3 rounded-xl border border-dashed px-3 text-left text-xs ${file ? "py-2.5" : "py-6"} ${dragging ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-slate-50 hover:border-blue-400"}`}>
+            {file ? <FileSpreadsheet size={20} className="shrink-0 text-emerald-600"/> : <Upload size={20} className="text-blue-600"/>}
+            <span className="min-w-0">
+              <span className="block truncate font-medium text-slate-800">{file?.name ?? (vi ? "Kéo thả hoặc chọn file" : "Drop or select a file")}</span>
+              <span className="text-slate-500">{file ? (file.size / 1024).toFixed(1) + " KB" : "CSV, XLSX · 10 MB"}</span>
+            </span>
+            {file && <span className="ml-auto shrink-0 text-blue-700">{vi ? "Chọn lại" : "Choose file"}</span>}
+          </button>
+          {processing && !previewRows.length && <div role="status" className="text-xs text-slate-600">{vi ? "Đang kiểm tra file…" : "Checking file…"}</div>}
+          {parseError && <div role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 break-words">{parseError}</div>}
+          {scopeChanged && <p role="alert">{vi ? "Đã đổi tổ chức. Hãy chọn lại file." : "Organization changed. Reselect the file."}</p>}
+          {!scopeChanged && previewRows.length > 0 && <ImportReview key={failure?.message ?? "preview"} rows={previewRows} lang={lang} newUnits={preview.newUnits}
+            allowUnits={allowUnits} onUnits={setAllowUnits} vatMode={vatMode} onVat={setVatMode} busy={processing}/>}
         </div>
-
-        {(file || parseError || previewRows.length > 0) && (
-          <div className="p-5 border-t space-y-3" style={{ borderColor: "var(--border)" }}>
-            <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span>{lang === "vi" ? "Xem trước dữ liệu" : "Preview data"}</span>
-              <span>{lang === "vi" ? "Hàng" : "Rows"}: {previewRows.length}</span>
-            </div>
-            {parseError ? (
-              <div className="rounded-lg bg-red-50 border border-red-100 px-3 py-2 text-sm text-red-700">{parseError}</div>
-            ) : previewRows.length === 0 ? (
-              <div className="text-[11px] text-slate-500">{lang === "vi" ? "Tải file để xem trước dữ liệu" : "Upload a file to preview rows"}</div>
-            ) : (
-              <div className="rounded-2xl border border-slate-200 overflow-hidden">
-                <div className="grid grid-cols-[40px_1fr_120px_140px] gap-2 bg-slate-50 px-3 py-2 text-[11px] uppercase text-slate-500 font-semibold">
-                  <div>#</div>
-                  <div>{lang === "vi" ? "Giá trị" : "Key"}</div>
-                  <div>{lang === "vi" ? "Trạng thái" : "Status"}</div>
-                  <div>{lang === "vi" ? "Lỗi" : "Issues"}</div>
-                </div>
-                <div className="max-h-48 overflow-y-auto bg-white">
-                  {previewRows.slice(0, 8).map(row => (
-                    <div key={row.rowIndex} className="grid grid-cols-[40px_1fr_120px_140px] gap-2 px-3 py-2 text-[12px] border-t border-slate-200">
-                      <div className="text-slate-500">{row.rowIndex}</div>
-                      <div className="truncate">{row.keyValue || "—"}</div>
-                      <div className="text-[11px] font-medium">
-                        {row.isDuplicate ? (
-                          <span className="inline-flex items-center rounded-full bg-amber-100 text-amber-800 px-2 py-0.5">{lang === "vi" ? "Trùng" : "Duplicate"}</span>
-                        ) : row.issues.length > 0 ? (
-                          <span className="inline-flex items-center rounded-full bg-red-100 text-red-800 px-2 py-0.5">{lang === "vi" ? "Lỗi" : "Error"}</span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5">{lang === "vi" ? "Sẵn sàng" : "Ready"}</span>
-                        )}
-                      </div>
-                      <div className="text-slate-600 truncate">{row.issues.join(", ") || "—"}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {previewRows.length > 8 && (
-              <div className="text-[11px] text-slate-500">{lang === "vi" ? `Chỉ hiển thị 8 dòng đầu tiên. Tổng ${previewRows.length} dòng.` : `Showing first 8 rows. ${previewRows.length} total.`}</div>
-            )}
+        <div className="shrink-0 space-y-2 border-t bg-slate-50 px-4 py-3">
+          {failure && !failure.rowIndex && <p role="alert" className="max-h-20 overflow-auto text-xs text-red-700 break-words">{failure.message}</p>}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span role="status" className="mr-auto text-xs text-slate-600">
+              {scopeChanged ? "" : invalid ? (vi ? "Sửa dòng lỗi rồi chọn lại file" : "Fix errors and reselect the file")
+                : missingConsent || missingVat ? (vi ? "Cần xác nhận trước khi nhập" : "Confirm options to continue")
+                : previewRows.length ? (vi ? `Sẵn sàng nhập ${previewRows.length} dòng` : `${previewRows.length} rows ready`) : ""}
+            </span>
+            {invalid && !scopeChanged && <button type="button" onClick={downloadErrors}
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-white px-2 text-xs font-medium text-blue-700">
+              <FileDown size={14} />{vi ? "Tải lỗi CSV" : "Download errors"}
+            </button>}
+            <button onClick={close} disabled={processing} className="h-9 rounded-lg border bg-white px-3 text-xs text-slate-600">{vi ? "Hủy" : "Cancel"}</button>
+            <button disabled={blocked || processing || !onImportRows} onClick={() => void runImport()}
+              className="h-9 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40">
+              {processing ? (vi ? "Đang xử lý..." : "Processing...") : (vi ? "Nhập dữ liệu" : "Import")}
+            </button>
           </div>
-        )}
-
-        <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t bg-slate-50" style={{ borderColor: "var(--border)" }}>
-          <button onClick={onClose} className="h-8 px-4 rounded-lg border text-xs text-slate-600 hover:bg-white" style={{ borderColor: "var(--border)" }}>
-            {lang === "vi" ? "Hủy" : "Cancel"}
-          </button>
-          <button
-            disabled={!file || processing}
-            onClick={() => runImport()}
-            className="h-8 px-4 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {processing ? (lang === "vi" ? "Đang xử lý..." : "Processing...") : (lang === "vi" ? "Nhập dữ liệu" : "Import")}
-          </button>
         </div>
       </div>
     </div>
@@ -358,7 +326,7 @@ export function ImportModal({ onClose, filename, cols, lang, existingKeys, onImp
 // --- Toolbar shared ---
 export function Toolbar({ onSearch, search, onCreate, createLabel, onImport, onImportRows, templateFile, templateCols, existingKeys, extra, onExportCsv, onExportXlsx, onPrint, onRefresh, importAliases, templateHeaders, normalizeImportRow, validateImportRow }: {
   onSearch?: (v: string) => void; search?: string; onCreate?: () => void; createLabel?: string
-  onImport?: () => void; onImportRows?: (rows: any[]) => Promise<void>; templateFile?: string; templateCols?: string[]; existingKeys?: string[]; extra?: React.ReactNode;
+  onImport?: () => void; onImportRows?: (rows: any[], newUnits?: string[]) => Promise<void>; templateFile?: string; templateCols?: string[]; existingKeys?: string[]; extra?: React.ReactNode;
   onExportCsv?: () => void; onExportXlsx?: () => void; onPrint?: () => void; onRefresh?: () => void
   importAliases?: ImportColumnAliases; templateHeaders?: Record<string, string>; normalizeImportRow?: (row: Record<string, any>) => Record<string, any>; validateImportRow?: (row: Record<string, any>, rowIndex: number) => string[]
 }) {
@@ -424,7 +392,7 @@ export function Toolbar({ onSearch, search, onCreate, createLabel, onImport, onI
           templateHeaders={templateHeaders}
           normalizeRow={normalizeImportRow}
           validateRow={validateImportRow}
-          onImportRows={async (rows) => { if (typeof onImportRows === 'function') await onImportRows(rows) }}
+          onImportRows={onImportRows}
         />
       )}
     </>
@@ -606,8 +574,17 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
     return true
   }
 
-  async function handleImportRows(rows: any[]) {
+  async function handleImportRows(rows: any[], newUnits: string[] = []) {
     if (!rows || rows.length === 0) return showAppToast(lang === 'vi' ? 'Không có dữ liệu để import' : 'No rows to import')
+    if (templateFile === "categories") {
+      const result = await bulkUpsertCategories(rows, {isDemo, orgId: profile?.org_id}, newUnits)
+      if (result.error) throw result.error
+      await loadMasterPage(true)
+      showAppToast(lang === "vi"
+        ? `Đã nhập ${rows.length} danh mục, tạo ${result.createdUnits} đơn vị tính.`
+        : `Imported ${rows.length} categories, created ${result.createdUnits} units.`, "success")
+      return
+    }
     const keyField = templateCols.includes('code') ? 'code' : (templateCols.includes('id') ? 'id' : templateCols[0])
     const duplicates: any[] = []
     const failed: any[] = []
@@ -636,10 +613,6 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
           else importedCount = toImport.length
         } else if (templateFile === 'warehouses') {
           const res = await bulkUpsertWarehouses(toImport, ctx)
-          if (res && res.error) failed.push({ reason: 'api_error' })
-          else importedCount = toImport.length
-        } else if (templateFile === 'categories') {
-          const res = await bulkUpsertCategories(toImport, ctx)
           if (res && res.error) failed.push({ reason: 'api_error' })
           else importedCount = toImport.length
         } else if (templateFile === 'brands') {
@@ -672,7 +645,6 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
       if (templateFile === 'customers') { const r = await fetchCustomers({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
       else if (templateFile === 'suppliers') { const r = await fetchSuppliers({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
       else if (templateFile === 'warehouses') { const r = await fetchWarehouses({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
-      else if (templateFile === 'categories') { const r = await fetchCategories({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
       else if (templateFile === 'brands') { const r = await fetchBrands({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
       else if (templateFile === 'units') { const r = await fetchUnits({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
       else if (templateFile === 'goodsreceipt') { const r = await fetchGoodsReceipts({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data.map((item:any) => ({ ...item, doc_no: item.ref, po_no: item.po_ref, warehouse: item.warehouse_name, supplier: item.supplier_name, status: item.status }))) }
@@ -1203,78 +1175,6 @@ export function InventoryAdjustment() {
 }
 
 // --- NEXT ---
-const categoryImportAliases: ImportColumnAliases = {
-  code: ["CODE", "Mã", "Mã danh mục", "Mã hàng"],
-  name: ["NAME", "Tên", "Tên danh mục", "Danh mục"],
-  status: ["STATUS", "Tình trạng", "Hoạt động"],
-  default_unit: ["ĐVT", "DVT", "Đơn vị", "Đơn vị tính", "Đơn vị mặc định"],
-  default_purchase_price: ["giá nhập", "Giá mua", "Giá nhập tham khảo", "DefaultPurchasePrice"],
-  default_sale_price: ["giá xuất", "giá bán", "Giá bán tham khảo", "DefaultSalePrice"],
-  has_vat: ["có vat hay không", "Có VAT không", "HasVat"],
-  default_vat_rate: ["vat", "VAT (%)", "Thuế suất", "DefaultVatRate"],
-}
-
-const categoryTemplateHeaders: Record<string, string> = {
-  code: "Mã danh mục",
-  name: "Tên danh mục",
-  status: "Trạng thái",
-  default_unit: "Đơn vị tính mặc định",
-  default_purchase_price: "Giá nhập mặc định",
-  default_sale_price: "Giá bán mặc định",
-  has_vat: "Có VAT",
-  default_vat_rate: "Thuế suất VAT (%)",
-}
-
-function parseLocalizedNumber(value: unknown) {
-  if (typeof value === "number") return value
-  let normalized = String(value ?? "").trim().replace(/\s/g, "").replace(/₫|vnd|%/gi, "")
-  if (!normalized) return 0
-  const comma = normalized.lastIndexOf(",")
-  const dot = normalized.lastIndexOf(".")
-  if (comma >= 0 && dot >= 0) {
-    const decimalSeparator = comma > dot ? "," : "."
-    const groupingSeparator = decimalSeparator === "," ? "." : ","
-    normalized = normalized.split(groupingSeparator).join("")
-    if (decimalSeparator === ",") normalized = normalized.replace(",", ".")
-  } else if (comma >= 0) {
-    const parts = normalized.split(",")
-    normalized = parts.length > 2 || parts.at(-1)?.length === 3 ? parts.join("") : normalized.replace(",", ".")
-  } else if (dot >= 0) {
-    const parts = normalized.split(".")
-    normalized = parts.length > 2 || parts.at(-1)?.length === 3 ? parts.join("") : normalized
-  }
-  return Number(normalized)
-}
-
-function parseCategoryBoolean(value: unknown) {
-  if (typeof value === "boolean") return value
-  const normalized = normalizeImportHeader(value)
-  if (["true", "1", "yes", "co"].includes(normalized)) return true
-  if (["false", "0", "no", "khong", ""].includes(normalized)) return false
-  return null
-}
-
-function normalizeCategoryImportRow(row: Record<string, any>) {
-  const hasVat = parseCategoryBoolean(row.has_vat)
-  const statusValue = normalizeImportHeader(row.status)
-  const status = ["hoat dong", "dang hoat dong", "active"].includes(statusValue)
-    ? "Active"
-    : ["ngung hoat dong", "khong hoat dong", "inactive"].includes(statusValue)
-      ? "Inactive"
-      : String(row.status || "Active").trim()
-  return {
-    ...row,
-    code: String(row.code ?? "").trim(),
-    name: String(row.name ?? "").trim(),
-    status,
-    default_unit: String(row.default_unit ?? "").trim(),
-    default_purchase_price: parseLocalizedNumber(row.default_purchase_price),
-    default_sale_price: parseLocalizedNumber(row.default_sale_price),
-    has_vat: hasVat ?? row.has_vat,
-    default_vat_rate: hasVat === false ? 0 : parseLocalizedNumber(row.default_vat_rate),
-  }
-}
-
 export function Categories() {
   const { lang } = useLang();
   const [data, setData] = useState<any[]>([]);
@@ -1295,21 +1195,6 @@ export function Categories() {
     { key: "default_vat_rate", label: "VAT (%)", type: "number", format: (value: unknown) => `${fmt(value)}%` },
     { key: "status", label: "Status", isStatus: true }
   ];
-  const validateImportRow = (row: Record<string, any>) => {
-    const issues: string[] = []
-    if (!String(row.name ?? "").trim()) issues.push(lang === "vi" ? "Thiếu tên danh mục" : "Category name missing")
-    for (const [key, label] of [["default_purchase_price", "giá nhập"], ["default_sale_price", "giá bán"]] as const) {
-      if (!Number.isFinite(Number(row[key])) || Number(row[key]) < 0) issues.push(lang === "vi" ? `${label} phải là số không âm` : `${label} must be non-negative`)
-    }
-    const hasVat = parseCategoryBoolean(row.has_vat)
-    if (hasVat == null) issues.push(lang === "vi" ? `Giá trị VAT "${row.has_vat}" không hợp lệ` : `Invalid VAT flag "${row.has_vat}"`)
-    if (hasVat && (!Number.isFinite(Number(row.default_vat_rate)) || Number(row.default_vat_rate) <= 0 || Number(row.default_vat_rate) > 100)) {
-      issues.push(lang === "vi" ? "VAT phải lớn hơn 0 và không quá 100" : "VAT must be greater than 0 and at most 100")
-    }
-    // Unit existence is validated transactionally by save_category_defaults;
-    // the UI intentionally does not download the entire unit master here.
-    return issues
-  }
   return <GenericCrudList
     title={lang === "vi" ? "danh mục" : "category"}
     data={data}
@@ -1319,8 +1204,6 @@ export function Categories() {
     templateFile="categories"
     importAliases={categoryImportAliases}
     templateHeaders={categoryTemplateHeaders}
-    normalizeImportRow={normalizeCategoryImportRow}
-    validateImportRow={validateImportRow}
   />;
 }
 

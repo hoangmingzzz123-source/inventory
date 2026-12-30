@@ -67,7 +67,7 @@ function parseCsvRows(text: string) {
     } else if ((character === "\n" || character === "\r") && !quoted) {
       if (character === "\r" && text[index + 1] === "\n") index += 1
       row.push(cell)
-      if (row.some((value) => value.trim() !== "")) rows.push(row)
+      rows.push(row)
       row = []
       cell = ""
     } else {
@@ -75,7 +75,7 @@ function parseCsvRows(text: string) {
     }
   }
   row.push(cell)
-  if (row.some((value) => value.trim() !== "")) rows.push(row)
+  rows.push(row)
   return rows
 }
 
@@ -90,7 +90,7 @@ function cellValue(value: any): unknown {
   return String(value)
 }
 
-function normalizeHeader(value: unknown) {
+export function normalizeHeader(value: unknown) {
   return String(value ?? "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -100,12 +100,21 @@ function normalizeHeader(value: unknown) {
     .toLowerCase()
 }
 
-function rowsToObjects(rows: unknown[][], expectedHeaders: string[] = []) {
+function rowsToObjects(
+  rows: unknown[][],
+  expectedHeaders: string[] = [],
+  rowNumbers?: number[],
+) {
   const expected = new Set(expectedHeaders.map(normalizeHeader).filter(Boolean))
-  let headerIndex = 0
+  let headerIndex = Math.max(
+    0,
+    rows.findIndex((row) => row.some((value) => String(value ?? "").trim())),
+  )
   if (expected.size) {
-    const candidateIndex = rows.findIndex(row =>
-      row.filter(value => expected.has(normalizeHeader(value))).length >= Math.min(2, expected.size),
+    const candidateIndex = rows.findIndex(
+      (row) =>
+        row.filter((value) => expected.has(normalizeHeader(value))).length >=
+        Math.min(2, expected.size),
     )
     if (candidateIndex >= 0) headerIndex = candidateIndex
   }
@@ -118,19 +127,25 @@ function rowsToObjects(rows: unknown[][], expectedHeaders: string[] = []) {
   )
   if (!headers.some(Boolean))
     throw new Error("The import file has no header row.")
-  return dataRows
-    .filter((row) => row.some((value) => value !== "" && value != null))
-    .map((row, index) => ({
-      ...Object.fromEntries(
-        headers.map((header, index) => [header, row[index] ?? ""]),
-      ),
-      __rowNumber: headerIndex + index + 2,
-    }))
+  return dataRows.flatMap((row, index) =>
+    row.some((value) => String(value ?? "").trim())
+      ? [
+          {
+            ...Object.fromEntries(
+              headers.map((header, index) => [header, row[index] ?? ""]),
+            ),
+            __rowNumber:
+              rowNumbers?.[headerIndex + index + 1] ?? headerIndex + index + 2,
+          },
+        ]
+      : [],
+  )
 }
 
 export async function importFromExcel(
   file: File,
   expectedHeaders: string[] = [],
+  preservePercentFormat = false,
 ): Promise<Record<string, unknown>[]> {
   const extension = file.name.split(".").pop()?.toLowerCase()
   if (extension === "csv") {
@@ -145,19 +160,24 @@ export async function importFromExcel(
   const sheet = workbook.worksheets[0]
   if (!sheet) throw new Error("The workbook has no worksheet.")
   const rows: unknown[][] = []
-  for (let rowNumber = 1; rowNumber <= sheet.actualRowCount; rowNumber += 1) {
-    const row = sheet.getRow(rowNumber)
+  const rowNumbers: number[] = []
+  // actualRowCount excludes gaps. Iterate populated rows with their original numbers.
+  sheet.eachRow((row, rowNumber) => {
     const values: unknown[] = []
-    for (
-      let columnNumber = 1;
-      columnNumber <= sheet.actualColumnCount;
-      columnNumber += 1
-    ) {
-      values.push(cellValue(row.getCell(columnNumber).value))
-    }
+    row.eachCell({ includeEmpty: true }, (cell, column) => {
+      const value = cellValue(cell.value)
+      const percent =
+        preservePercentFormat &&
+        (cell.numFmt ?? "").replace(/"[^"]*"|\\./g, "").includes("%")
+      values[column - 1] =
+        percent && typeof value === "number"
+          ? `${Number((value * 100).toPrecision(14))}%`
+          : value
+    })
     rows.push(values)
-  }
-  return rowsToObjects(rows, expectedHeaders)
+    rowNumbers.push(rowNumber)
+  })
+  return rowsToObjects(rows, expectedHeaders, rowNumbers)
 }
 
 export async function downloadTemplate(headers: string[], filename: string) {
