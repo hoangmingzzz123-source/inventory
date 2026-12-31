@@ -34,7 +34,7 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["products"]["Insert"]>
       }
       categories: {
-        Row: { id: string; org_id: string; code: string; name_vi: string; name_en: string; parent_id: string | null; description: string | null; status: string }
+        Row: { id: string; org_id: string; code: string; name_vi: string; name_en: string; parent_id: string | null; default_supplier_id: string | null; description: string | null; status: string }
         Insert: Omit<Database["public"]["Tables"]["categories"]["Row"], "id"> & { id?: string }
         Update: Partial<Database["public"]["Tables"]["categories"]["Insert"]>
       }

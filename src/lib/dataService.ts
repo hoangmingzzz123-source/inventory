@@ -1,3 +1,4 @@
+import { masterEntry, type EntryKind } from "./masterEntry"
 import type { CategoryReferences } from "./categoryImport"
 import { displayLabel } from "./displayLabel"
 /**
@@ -543,13 +544,16 @@ function normalizeMasterRows(entity: MasterDataEntity, rows: Record<string, any>
 
 export async function fetchMasterDataPage(
   entity: MasterDataEntity,
-  options: Ctx & { search?: string; limit?: number; offset?: number; status?: string | null; category?: string | null },
+  options: Ctx & { search?: string; limit?: number; offset?: number; status?: string | null; category?: string | null; supplierCode?: string },
 ) {
   const { isDemo, orgId, search = "", limit = 20, offset = 0, status = null, category = null } = options
   if (isDemo) {
     const rawRows = entity === "products"
       ? ((await fetchProducts({ isDemo: true, orgId })).data ?? [])
-      : entity === "categories" ? mock.categories
+      : entity === "categories" ? mock.categories.map((row: any) => {
+        const supplier = mock.suppliers.find((s: any) => (s.id ?? s.code) === row.default_supplier_id)
+        return { ...row, supplier_code: supplier?.code, supplier_name: supplier?.name }
+      })
       : entity === "customers" ? mock.customers
       : entity === "suppliers" ? mock.suppliers
       : entity === "warehouses" ? mock.warehouses
@@ -558,21 +562,26 @@ export async function fetchMasterDataPage(
     const keyword = search.trim().toLocaleLowerCase("vi")
     const matchingRows = (rawRows as Record<string, any>[])
       .filter(row => !status || String(row.status ?? "").toLowerCase() === status.toLowerCase())
+      .filter(row => !options.supplierCode || row.supplier_code === options.supplierCode)
       .filter(row => !category || String(row.category ?? "") === category)
-      .filter(row => !keyword || [row.code, row.sku, row.name, row.name_vi, row.name_en, row.phone, row.email, row.barcode]
+      .filter(row => !keyword || [row.code, row.sku, row.name, row.name_vi, row.name_en, row.phone, row.email, row.barcode, row.supplier_code, row.supplier_name]
         .some(value => String(value ?? "").toLocaleLowerCase("vi").includes(keyword)))
     const items = normalizeMasterRows(entity, matchingRows.slice(offset, offset + limit))
     return { data: { items, total: matchingRows.length, limit, offset, hasMore: offset + items.length < matchingRows.length } satisfies MasterDataPage, error: null }
   }
   if (!orgId) return { data: null, error: new Error("Authenticated organization is required") }
-  const { data, error } = await (supabase as any).rpc("get_master_data_page", {
-    p_entity: entity,
-    p_search: search || null,
-    p_limit: limit,
-    p_offset: offset,
-    p_status: status || null,
-    p_category: category || null,
-  })
+  const { data, error } = entity === "categories"
+    ? await (supabase as any).rpc("get_category_supplier_page", {
+      p_search: search || null, p_limit: limit, p_offset: offset, p_supplier_code: options.supplierCode || null,
+    })
+    : await (supabase as any).rpc("get_master_data_page", {
+      p_entity: entity,
+      p_search: search || null,
+      p_limit: limit,
+      p_offset: offset,
+      p_status: status || null,
+      p_category: category || null,
+    })
   if (error) return { data: null, error }
   const result = (data ?? {}) as any
   const items = normalizeMasterRows(entity, (result.items ?? []) as Record<string, any>[])
@@ -779,29 +788,32 @@ export async function fetchCustomers({ isDemo, orgId }: Ctx) {
   }
 }
 
-export async function upsertCustomer(payload: Record<string, unknown>, { isDemo, orgId }: Ctx) {
-  if (isDemo) { demoUpsert(mock.customers, payload); return { error: null } }
-    const normalized: Record<string, any> = { ...payload, org_id: orgId }
-  if (normalized.credit_limit == null && normalized.creditLimit != null) normalized.credit_limit = normalized.creditLimit
-  if (normalized.tax_code == null && normalized.taxCode != null) normalized.tax_code = normalized.taxCode
-  delete normalized.creditLimit
-  delete normalized.taxCode
-  const { error } = await supabase.from("customers").upsert([normalized] as any)
+async function saveMasterEntry(kind: EntryKind, payload: Record<string, unknown>, { isDemo, orgId }: Ctx) {
+  const row = masterEntry(kind, payload)
+  if (isDemo) return { data: demoUpsert(mock[kind], { ...row, id: payload.id }), error: null }
+  if (!orgId) throw new Error("Authenticated organization is required")
+  const table = (supabase as any).from(kind)
+  const mutation = payload.id
+    ? table.update(row).eq("id", String(payload.id)).eq("org_id", orgId)
+    : table.insert({ ...row, org_id: orgId })
+  const { data, error } = await mutation.select("id,code,name").single()
+  return { data: data ? { ...row, ...data } : null, error }
+}
+
+async function importMasterEntries(kind: EntryKind, payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx) {
+  if (isDemo) return { error: null }
+  if (!orgId) throw new Error("Authenticated organization is required")
+  const rows = payloads.map(payload => ({ ...masterEntry(kind, payload), org_id: orgId }))
+  const { error } = await supabase.from(kind).insert(rows as any)
   return { error }
 }
 
-export async function bulkUpsertCustomers(payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx) {
-  if (isDemo) return { error: null }
-  const rows = payloads.map(p => {
-     const normalized: Record<string, any> = { ...p, org_id: orgId }
-    if (normalized.credit_limit == null && normalized.creditLimit != null) normalized.credit_limit = normalized.creditLimit
-    if (normalized.tax_code == null && normalized.taxCode != null) normalized.tax_code = normalized.taxCode
-    delete normalized.creditLimit
-    delete normalized.taxCode
-    return normalized
-  })
-  const { error } = await supabase.from("customers").upsert(rows as any)
-  return { error }
+export function upsertCustomer(payload: Record<string, unknown>, ctx: Ctx) {
+  return saveMasterEntry("customers", payload, ctx)
+}
+
+export function bulkUpsertCustomers(payloads: Record<string, unknown>[], ctx: Ctx) {
+  return importMasterEntries("customers", payloads, ctx)
 }
 
 export async function deleteCustomer(id: string, { isDemo }: Ctx) {
@@ -832,10 +844,8 @@ export async function fetchSuppliers({ isDemo, orgId }: Ctx) {
   }
 }
 
-export async function upsertSupplier(payload: Record<string, unknown>, { isDemo, orgId }: Ctx) {
-  if (isDemo) { demoUpsert(mock.suppliers, payload); return { error: null } }
-  const { error } = await supabase.from("suppliers").upsert([{ ...payload, org_id: orgId }] as any)
-  return { error }
+export function upsertSupplier(payload: Record<string, unknown>, ctx: Ctx) {
+  return saveMasterEntry("suppliers", payload, ctx)
 }
 
 export async function deleteSupplier(id: string, { isDemo }: Ctx) {
@@ -844,11 +854,8 @@ export async function deleteSupplier(id: string, { isDemo }: Ctx) {
   return { error }
 }
 
-export async function bulkUpsertSuppliers(payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx) {
-  if (isDemo) return { error: null }
-  const rows = payloads.map(p => ({ ...p, org_id: orgId }))
-  const { error } = await supabase.from("suppliers").upsert(rows as any)
-  return { error }
+export function bulkUpsertSuppliers(payloads: Record<string, unknown>[], ctx: Ctx) {
+  return importMasterEntries("suppliers", payloads, ctx)
 }
 
 // ─── Warehouses ──────────────────────────────────────────────
@@ -886,25 +893,12 @@ export async function fetchWarehouses({ isDemo, orgId }: Ctx) {
   }
 }
 
-export async function upsertWarehouse(payload: Record<string, unknown>, { isDemo, orgId }: Ctx) {
-  if (isDemo) { demoUpsert(mock.warehouses, payload); return { error: null } }
-  const normalized: Record<string, any> = { ...payload, org_id: orgId }
-  if (normalized.address == null && normalized.location != null) normalized.address = normalized.location
-  delete normalized.location
-  const { error } = await supabase.from("warehouses").upsert([normalized] as any)
-  return { error }
+export function upsertWarehouse(payload: Record<string, unknown>, ctx: Ctx) {
+  return saveMasterEntry("warehouses", payload, ctx)
 }
 
-export async function bulkUpsertWarehouses(payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx) {
-  if (isDemo) return { error: null }
-  const rows = payloads.map(p => {
-    const normalized: Record<string, unknown> = { ...p, org_id: orgId }
-    if (normalized.address == null && normalized.location != null) normalized.address = normalized.location
-    delete normalized.location
-    return normalized
-  })
-  const { error } = await supabase.from("warehouses").upsert(rows as any)
-  return { error }
+export function bulkUpsertWarehouses(payloads: Record<string, unknown>[], ctx: Ctx) {
+  return importMasterEntries("warehouses", payloads, ctx)
 }
 
 export async function deleteWarehouse(id: string, { isDemo }: Ctx) {
@@ -1382,7 +1376,8 @@ export async function upsertCategory(payload: Record<string, unknown>, { isDemo,
   normalized.default_sale_price = toNumber(normalized.default_sale_price)
   if (isDemo) { demoUpsert(mock.categories, normalized); return { error: null } }
   if (!orgId) return { error: new Error("Authenticated organization is required") }
-  const { error } = await (supabase as any).rpc("save_category_defaults", {
+  const { error } = await (supabase as any).rpc("save_category_with_supplier", {
+    p_default_supplier_id: normalized.default_supplier_id || null,
     p_id: normalized.id ?? null,
     p_code: normalized.code ?? "",
     p_name: normalized.name ?? normalized.name_vi ?? normalized.name_en ?? "",
@@ -1398,17 +1393,20 @@ export async function upsertCategory(payload: Record<string, unknown>, { isDemo,
 
 // Do not depend on the filtered 20-row list. Load only identity and status fields.
 export async function fetchCategoryReferences({ isDemo, orgId }: Ctx): Promise<CategoryReferences> {
-  if (isDemo) return { categories: mock.categories, units: mock.units }
+  if (isDemo) return { categories: mock.categories, units: mock.units, suppliers: mock.suppliers }
   if (!orgId) throw new Error("Authenticated organization is required")
-  const [categories, units] = await Promise.all([
+  const [categories, units, suppliers] = await Promise.all([
     allPages<CategoryReferences["categories"][number]>((from, to) =>
       supabase.from("categories").select("code,name_vi,default_unit", { count: "exact" })
         .eq("org_id", orgId).order("id").range(from, to)),
     allPages<CategoryReferences["units"][number]>((from, to) =>
       supabase.from("units").select("code,name_vi,name_en,status,source", { count: "exact" })
         .eq("org_id", orgId).order("id").range(from, to)),
+    allPages<NonNullable<CategoryReferences["suppliers"]>[number]>((from, to) =>
+      supabase.from("suppliers").select("id,code,name,status,source", { count: "exact" })
+        .eq("org_id", orgId).order("id").range(from, to)),
   ])
-  return { categories, units }
+  return { categories, units, suppliers }
 }
 
 export async function bulkUpsertCategories(payloads: Record<string, unknown>[], { isDemo, orgId }: Ctx, newUnits: string[] = []) {
@@ -1425,6 +1423,7 @@ export async function bulkUpsertCategories(payloads: Record<string, unknown>[], 
       name: payload.name ?? payload.name_vi ?? payload.name_en,
       status: payload.status ?? "Active",
       default_unit: payload.default_unit ?? "",
+      default_supplier_id: payload.default_supplier_id || null,
       default_purchase_price: toNumber(payload.default_purchase_price),
       default_sale_price: toNumber(payload.default_sale_price),
       has_vat: hasVat,

@@ -290,6 +290,57 @@ test("category import scopes consent and rolls back units and categories togethe
   await login()
 })
 
+test("authenticated creation of a customer, warehouse and draft quotation with a linked category", async () => {
+  const { masterEntry } = await import("../src/lib/masterEntry.ts")
+  const entry = masterEntry("customers", { code: "NEW-C", name: "Test customer", credit_limit: "" })
+  await logout()
+  await db.exec(`insert into organizations(id,name) values ('${id("b")}','Other test organization') on conflict do nothing;
+    insert into suppliers(id,org_id,code,name,status) values ('${id("e")}','${id("b")}','OTHER-S','Other supplier','Active')`)
+  await login()
+  await db.exec(`grant usage on schema auth to authenticated;
+    grant select,insert,update,delete on customers, suppliers, warehouses, categories, units to authenticated;
+    set role authenticated`)
+  try {
+    const client = await run("insert into customers(org_id,code,name,credit_limit,status) values($1,$2,$3,$4,$5) returning id",
+      [org, entry.code, entry.name, entry.credit_limit, entry.status])
+    const lookup = await run("select get_lookup_items_v2('customers','NEW-C',20,0,null,null,false,false)")
+    assert.equal(lookup.items[0].id, client)
+    const site = await run("insert into warehouses(org_id,code,name,status) values($1,'NEW-W','Test site','Active') returning id", [org])
+    const vendor = await run("insert into suppliers(org_id,code,name,status) values($1,'NEW-S','New supplier','Active') returning id", [org])
+    const write = (target, link) => run("select save_category_with_supplier($1,'NEW-M','Paper','Active',null,10,15,false,0,$2)", [target, link])
+    const list = () => run("select get_category_supplier_page('NEW-S',20,0)")
+    const item = await write(null, vendor)
+    assert.equal((await list()).items[0].supplier_name, "New supplier")
+    await assert.rejects(write(item, id("e")), /Supplier unavailable/)
+    await db.query("update suppliers set name='Renamed' where id=$1", [vendor])
+    assert.equal((await list()).items[0].supplier_name, "Renamed")
+    const quote = await run("select save_quotation_v2(null,$1,'Test',$2,current_date,null,'Draft',0,'pct',null,$3,null,$4)", [
+      client, site, JSON.stringify([{ category_id: item, category_name: "Paper", sell_unit: "Piece",
+        qty: 12345.5, cost_price: 10, profit_pct: 50, selling_price: 15, vat_pct: 0 }]), JSON.stringify({ title: "Test" }),
+    ])
+    await db.exec("reset role")
+    assert.equal(await run("select customer_id from quotations where id=$1", [quote]), client)
+    assert.equal(Number(await run("select qty from quotation_items where quotation_id=$1", [quote])), 12345.5)
+    await db.exec("set role authenticated")
+    assert.equal((await run("select get_category_supplier_page(null,20,0,'NEW-S')")).total, 1)
+    assert.equal((await run("select get_category_supplier_page(null,20,0,'NEW')")).total, 0)
+    await write(item, null)
+    assert.equal((await list()).total, 0)
+    const load = () => run("select import_categories_with_units($1,'{}'::text[],$2)", [
+      JSON.stringify([{ code: "NEW-B", name: "Box", default_supplier_id: vendor }]), org,
+    ])
+    await db.query("update suppliers set status='Inactive' where id=$1", [vendor])
+    await assert.rejects(load(), /data row 1: Supplier unavailable/)
+    await db.query("update suppliers set status='Active' where id=$1", [vendor])
+    assert.equal((await load()).imported, 1)
+    assert.equal((await list()).items[0].code, "NEW-B")
+    await db.query("delete from suppliers where id=$1", [vendor])
+    assert.equal(await run("select default_supplier_id from categories where code='NEW-B'"), null)
+  } finally {
+    await db.exec("reset role")
+  }
+})
+
 test("admin without a recent second factor cannot reset the organization", async () => {
   await assert.rejects(
     run("select reset_organization_data($1)", [org]),

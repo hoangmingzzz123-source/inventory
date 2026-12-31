@@ -1,3 +1,4 @@
+import QuickMasterCreate from "../components/QuickMasterCreate"
 import { useFaceApproval } from "../contexts/FaceApproval"
 import { usePagination } from "../components/Pagination"
 import { displayLabel } from "../lib/displayLabel"
@@ -454,14 +455,14 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
   const loadUnits = useCallback((search: string, offset: number, limit: number) => onLoadLookup("units", search, offset, limit), [onLoadLookup])
 
   useEffect(() => {
-    if (!initialData?.customer_id || !initialData?.customer_name) return
+    if (!initialData?.customer_id || !initialData?.customer_name || customerId !== initialData.customer_id) return
     let active = true
     loadCustomers(initialData.customer_name, 0, 10).then(page => {
       const customer = page.options.find(option => option.value === initialData.customer_id)
       if (active && customer) setSelectedCustomer(customer)
     }).catch(() => undefined)
     return () => { active = false }
-  }, [initialData?.customer_id, initialData?.customer_name, loadCustomers])
+  }, [customerId, initialData?.customer_id, initialData?.customer_name, loadCustomers])
 
   useEffect(() => {
     if (activeRowId == null && items.length > 0) setActiveRowId(items[0].id)
@@ -866,7 +867,12 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
           <div className="p-5 border-b space-y-4" style={{ borderColor: "var(--border)" }}>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">{vi ? "Khách hàng *" : "Customer *"}</label>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
+                  <span className="text-[11px] font-medium text-slate-500">{vi ? "Khách hàng *" : "Customer *"}</span>
+                  {!isView && <QuickMasterCreate kind="customers" onCreated={row => {
+                    setCustomerId(row.id); setSelectedCustomer({ ...row, value: row.id, label: row.name })
+                  }} />}
+                </div>
                 <AsyncPaginatedSelect
                   value={customerId}
                   selectedOption={selectedCustomer}
@@ -899,7 +905,12 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                 <input disabled={isView} type="date" value={validUntil} onChange={e => setValidUntil(e.target.value)} className="w-full h-9 px-3 rounded-lg border text-sm outline-none disabled:bg-slate-50" style={{ borderColor: "var(--border)" }} />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">{vi ? "Kho thực hiện" : "Fulfillment warehouse"}</label>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
+                  <span className="text-[11px] font-medium text-slate-500">{vi ? "Kho thực hiện *" : "Fulfillment warehouse *"}</span>
+                  {!isView && <QuickMasterCreate kind="warehouses" onCreated={row => {
+                    setSelectedWarehouse({ ...row, value: row.id, label: row.name }); void handleWarehouseChange(row.id)
+                  }} />}
+                </div>
                 <AsyncPaginatedSelect
                   value={warehouseId}
                   selectedOption={selectedWarehouse}
@@ -929,12 +940,12 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
           <div className="shrink-0 p-3 sm:p-5">
             <label className="block text-[11px] font-medium text-slate-500 mb-2">{vi ? "Danh mục khách hàng yêu cầu *" : "Requested categories *"}</label>
             <div className="border rounded-lg overflow-x-auto" style={{ borderColor: "var(--border)" }}>
-              <table className="w-full min-w-[920px] text-sm text-left">
+              <table className="w-full min-w-[1040px] text-sm text-left">
                 <thead className="bg-slate-50 border-b" style={{ borderColor: "var(--border)" }}>
                   <tr>
                     <th className="py-2.5 px-3 font-medium text-slate-600 w-[220px]">{vi ? "Danh mục" : "Category"}</th>
-                    <th className="py-2.5 px-3 font-medium text-slate-600 w-[80px]">{vi ? "ĐVT bán" : "Sales unit"}</th>
-                    <th className="py-2.5 px-3 font-medium text-slate-600 text-right w-[60px]">SL</th>
+                    <th className="py-2.5 px-3 font-medium text-slate-600 w-[105px]">{vi ? "ĐVT bán" : "Sales unit"}</th>
+                    <th className="py-2.5 px-3 font-medium text-slate-600 text-right w-[152px] min-w-[152px] whitespace-nowrap">{vi ? "Khối lượng" : "Quantity"}</th>
                     <th className="py-2.5 px-3 font-medium text-slate-600 text-right w-[100px]">{vi ? "Giá vốn tham khảo" : "Reference cost"}</th>
                     <th className="py-2.5 px-3 font-medium text-slate-600 text-right w-[70px]">{vi ? "Lãi tham chiếu %" : "Reference margin %"}</th>
                     <th className="py-2.5 px-3 font-medium text-slate-600 text-right w-[90px]">{vi ? "Giá bán" : "Price"}</th>
@@ -981,7 +992,12 @@ function QuotationForm({ onClose, vi, mode = "create", initialData = null, onSav
                           buttonClassName="h-8 text-xs"
                         />
                       </td>
-                      <td className="py-2 px-3 text-right"><input disabled={isView} type="number" min={1} value={it.qty ?? ""} onChange={e => handleUpdateItem(it.id, 'qty', Number(e.target.value))} className="w-full h-8 px-1 text-xs text-right rounded border outline-none bg-white disabled:bg-transparent disabled:border-transparent" style={{ borderColor: "var(--border)" }} /></td>
+                      <td className="min-w-[152px] px-3 py-2 text-right">
+                        <input disabled={isView} type="number" min={0} step="any" inputMode="decimal"
+                          aria-label={vi ? `Khối lượng dòng ${idx + 1}` : `Quantity row ${idx + 1}`}
+                          value={it.qty ?? ""} onChange={e => handleUpdateItem(it.id, "qty", e.target.value === "" ? "" : Number(e.target.value))}
+                          className="h-9 w-full min-w-32 rounded-md border border-slate-300 bg-white px-2 text-right text-sm font-medium tabular-nums outline-none [appearance:textfield] focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:border-transparent disabled:bg-transparent [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
+                      </td>
                       <td className="py-2 px-3 text-right"><input disabled={isView} type="number" value={it.cost_price ?? ""} onChange={e => handleUpdateItem(it.id, 'cost_price', Number(e.target.value))} className="w-full h-8 px-1 text-xs text-right rounded border outline-none bg-white disabled:bg-transparent disabled:border-transparent" style={{ borderColor: "var(--border)" }} /></td>
                       <td className="py-2 px-3 text-right"><input disabled={isView} type="number" value={it.profit_pct ?? ""} onChange={e => handleUpdateItem(it.id, 'profit_pct', Number(e.target.value))} className="w-full h-8 px-1 text-xs text-right rounded border outline-none bg-white disabled:bg-transparent disabled:border-transparent" style={{ borderColor: "var(--border)" }} /></td>
                       <td className="py-2 px-3 text-right"><input disabled={isView} type="number" value={it.selling_price ?? ""} onChange={e => handleUpdateItem(it.id, 'selling_price', Number(e.target.value))} className="w-full h-8 px-1 text-xs text-right rounded border outline-none bg-white disabled:bg-transparent disabled:border-transparent" style={{ borderColor: "var(--border)" }} /></td>
@@ -1418,8 +1434,12 @@ export default function Quotations() {
         hasMore: result.hasMore,
       }
     })()
+    // Share in-flight requests only. Other mounted tabs can create or edit records.
     lookupPageCacheRef.current.set(cacheKey, request)
-    request.catch(() => lookupPageCacheRef.current.delete(cacheKey))
+    const release = () => {
+      if (lookupPageCacheRef.current.get(cacheKey) === request) lookupPageCacheRef.current.delete(cacheKey)
+    }
+    request.then(release, release)
     return request
   }, [isDemo, profile?.org_id])
 

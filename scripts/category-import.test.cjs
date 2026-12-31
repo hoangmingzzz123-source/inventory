@@ -135,3 +135,36 @@ test("CSV preserves gaps and quoted separators", async () => {
     ],
   )
 })
+
+test("category import accepts old templates and identifies an active supplier uniquely", async () => {
+  const { buildCategoryPreview } = await import("../src/lib/categoryImport.ts")
+  const suppliers = [
+    { id: "a", code: "S1", name: "Shared", status: "Active" },
+    { id: "b", code: "S2", name: "Shared", status: "Active" },
+    { id: "c", code: "S3", name: "Ended", status: "Inactive" },
+    { id: "d", code: "S4", name: "Sample", status: "Active", source: "dataDemo" },
+    { id: "e", code: "S5", name: "Unique", status: "Active" },
+  ]
+  const input = mapped([undefined, " s1 ", "UNIQUE", "Shared", "S3", "S4", "unknown"]
+    .map((supplier_code, i) => ({ name: "Category " + i, supplier_code })))
+  const { rows } = buildCategoryPreview(input, { ...empty, suppliers }, "percent", "vi")
+  assert.deepEqual(rows.slice(0, 3).map(r => r.row.default_supplier_id), [null, "a", "e"])
+  assert.ok(rows.slice(0, 3).every(r => r.issues.length === 0))
+  assert.ok(rows.slice(3).every(r => r.issues.some(issue => issue.includes("NCC"))))
+})
+
+test("customer form and spreadsheet payloads never write an empty numeric limit or calculated debt", async () => {
+  const { masterEntry } = await import("../src/lib/masterEntry.ts")
+  const customer = { code: " KH1 ", name: " Customer ", debt: 99, org_id: "other", source: "dataDemo" }
+  for (const credit_limit of [undefined, null, "", "  ", 0]) {
+    const row = masterEntry("customers", { ...customer, credit_limit })
+    assert.equal(row.credit_limit, 0)
+    assert.equal(row.name, "Customer")
+    assert.equal(row.status, "Active")
+    for (const key of ["org_id", "source", "debt"]) assert.equal(key in row, false)
+  }
+  assert.equal(masterEntry("customers", { ...customer, creditLimit: "1500000" }).credit_limit, 1500000)
+  for (const credit_limit of ["invalid", -1, Infinity])
+    assert.throws(() => masterEntry("customers", { ...customer, credit_limit }), /INVALID_CREDIT_LIMIT/)
+  assert.throws(() => masterEntry("customers", { ...customer, name: "  " }), /MISSING_CODE_OR_NAME/)
+})

@@ -1,3 +1,5 @@
+import QuickMasterCreate from "../components/QuickMasterCreate"
+import { entryError, masterEntry, masterChanged, notifyMasterChanged } from "../lib/masterEntry"
 import { categoryServerError, type MappedRow, buildCategoryPreview, categoryImportAliases, categoryTemplateHeaders, type ImportPreviewRow, type CategoryReferences, type VatMode } from "../lib/categoryImport"
 import ImportReview from "../components/ImportReview"
 import { useFaceApproval } from "../contexts/FaceApproval"
@@ -178,6 +180,10 @@ export function ImportModal({ onClose, filename, cols, lang, existingKeys, onImp
           issues.push(lang === "vi" ? `Trùng ${keyLabel}` : `${keyField} duplicate`)
         }
         if (keyValue) seen.add(keyValueLower)
+        if (filename === "customers" || filename === "suppliers" || filename === "warehouses") {
+          try { masterEntry(filename, row) }
+          catch (error: any) { issues.push(entryError(error, vi)) }
+        }
         issues.push(...(validateRow?.(row, rowIndex) ?? []))
         return {
           rowIndex,
@@ -414,7 +420,8 @@ const relatedEntityByKey: Record<string, MasterDataEntity> = {
   unit: "units",
 }
 
-function LazyMasterField({ name, optionKey, value, label, lang, isDemo, orgId }: {
+function LazyMasterField({ name, optionKey, value, valueLabel, label, lang, isDemo, orgId }: {
+  valueLabel?: string
   name: string
   optionKey: string
   value: string
@@ -423,9 +430,10 @@ function LazyMasterField({ name, optionKey, value, label, lang, isDemo, orgId }:
   isDemo: boolean
   orgId?: string
 }) {
+  const bySupplierId = name === "default_supplier_id"
   const [selectedValue, setSelectedValue] = useState(value)
   const [selectedOption, setSelectedOption] = useState<AsyncSelectOption | null>(value
-    ? { value, label: value }
+    ? { value, label: bySupplierId ? valueLabel || (lang === "vi" ? "NCC không khả dụng" : "Unavailable supplier") : value }
     : null)
   const entity = relatedEntityByKey[optionKey]
   const loadPage = useCallback(async (search: string, offset: number, limit: number) => {
@@ -442,10 +450,12 @@ function LazyMasterField({ name, optionKey, value, label, lang, isDemo, orgId }:
     const result = await fetchLookup(lookupEntity, { isDemo, orgId, search, offset, limit })
     if (result.error) throw result.error
     return {
-      options: (result.data ?? []).map(row => ({ value: row.label, label: row.label })),
+      options: (result.data ?? []).map(row => bySupplierId
+        ? { value: row.id, label: [row.code, row.label].filter(Boolean).join(" · ") }
+        : { value: row.label, label: row.label }),
       hasMore: result.hasMore,
     }
-  }, [entity, isDemo, orgId])
+  }, [bySupplierId, entity, isDemo, orgId])
 
   return <>
     <input type="hidden" name={name} value={selectedValue} />
@@ -464,6 +474,10 @@ function LazyMasterField({ name, optionKey, value, label, lang, isDemo, orgId }:
       clearLabel={lang === "vi" ? "Bỏ chọn" : "Clear"}
       buttonClassName="h-8 text-xs"
     />
+    {bySupplierId && <QuickMasterCreate kind="suppliers" onCreated={row => {
+      setSelectedValue(row.id)
+      setSelectedOption({ value: row.id, label: [row.code, row.name].join(" · ") })
+    }} />}
   </>
 }
 
@@ -471,8 +485,20 @@ function LazyMasterField({ name, optionKey, value, label, lang, isDemo, orgId }:
 export function GenericCrudList({ title, data, setData, columns, templateCols, templateFile, readOnly = false, moduleName = "Master Data", onRefresh, importAliases, templateHeaders, normalizeImportRow, validateImportRow }: any) {
   const { t, lang } = useLang();
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("search") ?? "");
+  const [supplierCode, setSupplierCode] = useState(() => templateFile === "categories"
+    ? new URLSearchParams(window.location.search).get("supplier") ?? "" : "")
+  function clearSupplier() {
+    const url = new URL(window.location.href)
+    url.searchParams.delete("supplier")
+    window.history.replaceState(window.history.state, "", url)
+    setSupplierCode("")
+  }
   const [showForm, setShowForm] = useState(false);
   const [editingItem, setEditingItem] = useState<any>(null);
+  const [formError, setFormError] = useState("")
+  const [saving, setSaving] = useState(false)
+  const entry = ["customers", "suppliers", "warehouses"].includes(templateFile)
+  const closeForm = () => { if (!saving) setShowForm(false) }
   const { isDemo } = useDemo();
   const { profile, can } = useAuth();
   const isPagedMaster = pagedMasterEntities.has(templateFile as MasterDataEntity)
@@ -497,6 +523,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
         isDemo,
         orgId: profile?.org_id,
         search,
+        supplierCode,
         limit: 20,
         offset,
       })
@@ -517,7 +544,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
         setMasterLoading(false)
       }
     }
-  }, [isDemo, isPagedMaster, profile?.org_id, search, setData, templateFile])
+  }, [isDemo, isPagedMaster, profile?.org_id, search, setData, supplierCode, templateFile])
 
   useEffect(() => {
     if (!isPagedMaster) return
@@ -525,12 +552,22 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
     return () => { window.clearTimeout(timer); masterRequest.current++ }
   }, [isPagedMaster, loadMasterPage, search])
   
+  useEffect(() => {
+    if (!isPagedMaster) return
+    function refresh(event: Event) {
+      const kind = (event as CustomEvent).detail
+      if (kind === templateFile || (templateFile === "categories" && kind === "suppliers")) void loadMasterPage(true)
+    }
+    window.addEventListener(masterChanged, refresh)
+    return () => window.removeEventListener(masterChanged, refresh)
+  }, [isPagedMaster, loadMasterPage, templateFile])
+
   const filtered = isPagedMaster
     ? data
     : data.filter((item: any) => search === "" || Object.values(item).some((v: any) => String(v).toLowerCase().includes(search.toLowerCase())));
   
   const heads = columns.map((c: any) => c.label);
-  const paging = usePagination(filtered, JSON.stringify([templateFile, search]))
+  const paging = usePagination(filtered, JSON.stringify([templateFile, search, supplierCode]))
 
   const exporting = useRef(false)
   async function exportList(format: "csv" | "xlsx") {
@@ -538,9 +575,9 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
     exporting.current = true
     try {
       const source = isPagedMaster
-        ? await fetchAllMasterRows(templateFile as MasterDataEntity, { isDemo, orgId: profile?.org_id, search })
+        ? await fetchAllMasterRows(templateFile as MasterDataEntity, { isDemo, orgId: profile?.org_id, search, supplierCode })
         : filtered
-      const rows = source.map((item: any) => columns.map((column: any) => item[column.key]))
+      const rows = source.map((item: any) => columns.map((column: any) => item[column.exportKey ?? column.key] ?? ""))
       if (format === "xlsx") await exportXlsx(templateFile, heads, rows)
       else exportCsv(templateFile, heads, rows)
     } catch (error: any) {
@@ -552,11 +589,13 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
   
   async function handleUpsert(newItem: any) {
     const res = await handleUpsertFor(templateFile, newItem, isDemo, profile)
-    if (res?.error) {
-      showAppToast(res.error.message ?? String(res.error))
-      return false
+    if (res?.error) throw res.error
+    if (entry) {
+      notifyMasterChanged(templateFile)
+      if (!editingItem && search) setSearch("")
+      return true
     }
-    if (!isDemo && isPagedMaster) {
+    if (templateFile === "categories" || (!isDemo && isPagedMaster)) {
       await loadMasterPage(true)
       return true
     }
@@ -605,15 +644,15 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
         const ctx = { isDemo, orgId: profile?.org_id }
         if (templateFile === 'customers') {
           const res = await bulkUpsertCustomers(toImport, ctx)
-          if (res && res.error) failed.push({ reason: 'api_error' })
+          if (res?.error) throw new Error(entryError(res.error, lang === 'vi'))
           else importedCount = toImport.length
         } else if (templateFile === 'suppliers') {
           const res = await bulkUpsertSuppliers(toImport, ctx)
-          if (res && res.error) failed.push({ reason: 'api_error' })
+          if (res?.error) throw new Error(entryError(res.error, lang === 'vi'))
           else importedCount = toImport.length
         } else if (templateFile === 'warehouses') {
           const res = await bulkUpsertWarehouses(toImport, ctx)
-          if (res && res.error) failed.push({ reason: 'api_error' })
+          if (res?.error) throw new Error(entryError(res.error, lang === 'vi'))
           else importedCount = toImport.length
         } else if (templateFile === 'brands') {
           const res = await bulkUpsertBrands(toImport, ctx)
@@ -639,7 +678,9 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
     }
 
     // refresh list for live tables
-    if (!isDemo && isPagedMaster) {
+    if (!isDemo && entry) {
+      notifyMasterChanged(templateFile)
+    } else if (!isDemo && isPagedMaster) {
       await loadMasterPage(true)
     } else if (!isDemo) {
       if (templateFile === 'customers') { const r = await fetchCustomers({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data) }
@@ -657,13 +698,14 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
   }
 
   async function handleDelete(item: any) {
-    if (isDemo) { setData(data.filter((x: any) => x !== item)); return }
+    if (isDemo && !entry && templateFile !== "categories") { setData(data.filter((x: any) => x !== item)); return }
     const id = item.id || item.code || item.ref || item.doc_no
     const result = await handleDeleteFor(templateFile, id, isDemo, profile)
     if (result?.error) {
       showAppToast(result.error.message ?? String(result.error))
       return
     }
+    if (entry) { notifyMasterChanged(templateFile); return }
     if (isPagedMaster) { await loadMasterPage(true); return }
     if (templateFile === "customers") { const r = await fetchCustomers({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data); return }
     if (templateFile === "suppliers") { const r = await fetchSuppliers({ isDemo, orgId: profile?.org_id }); if (r.data) setData(r.data); return }
@@ -678,9 +720,12 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
   
   return (
     <div className="flex flex-col h-full">
-      <Toolbar search={search} onSearch={setSearch} onCreate={!readOnly && can(moduleName, "create") ? () => { setEditingItem(null); setShowForm(true); } : undefined} createLabel={lang === "vi" ? "Thêm " + title : "Add " + title}
+      <Toolbar search={search} onSearch={setSearch} onCreate={!readOnly && can(moduleName, "create") ? () => { setFormError(""); setEditingItem(null); setShowForm(true); } : undefined} createLabel={lang === "vi" ? "Thêm " + title : "Add " + title}
         templateFile={templateFile} templateCols={!readOnly && can(moduleName, "create") ? templateCols : undefined} existingKeys={existingKeys} onImportRows={!readOnly && can(moduleName, "create") ? handleImportRows : undefined}
         importAliases={importAliases} templateHeaders={templateHeaders} normalizeImportRow={normalizeImportRow} validateImportRow={validateImportRow}
+        extra={supplierCode && <button onClick={clearSupplier} className="flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700">
+          {lang === "vi" ? "NCC" : "Supplier"} · {supplierCode} <X size={12} />
+        </button>}
         onExportCsv={can(moduleName, "export") ? () => void exportList("csv") : undefined}
         onExportXlsx={can(moduleName, "export") ? () => void exportList("xlsx") : undefined}
         onRefresh={isPagedMaster ? () => void loadMasterPage(true) : onRefresh}
@@ -703,13 +748,13 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
               <tr key={i} className="border-b hover:bg-slate-50/60 group cursor-pointer" style={{ borderColor: "var(--border)" }}>
                 {columns.map((c: any, columnIndex: number) => (
                   <td key={c.key} className={"px-4 py-2.5 " + (c.isStatus ? "" : "text-slate-800")}>
-                    {c.isStatus ? <StatusBadge status={item[c.key]} /> : (c.format ? c.format(item[c.key]) : item[c.key])}
+                    {c.isStatus ? <StatusBadge status={item[c.key]} /> : (c.render ? c.render(item) : c.format ? c.format(item[c.key]) : item[c.key])}
                     {columnIndex === 0 && item.source === "dataDemo" && <span className="ml-1.5 rounded-full bg-violet-100 px-1.5 py-0.5 text-[8px] font-bold text-violet-700">DEMO</span>}
                   </td>
                 ))}
                 {!readOnly && <td className="px-4 py-2.5">
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
-                        {can(moduleName, "update") && <button onClick={(e) => { e.stopPropagation(); setEditingItem(item); setShowForm(true); }} className="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:bg-slate-100"><Edit size={14} /></button>}
+                  <div className="flex items-center gap-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                        {can(moduleName, "update") && <button aria-label={(lang === "vi" ? "Sửa " : "Edit ") + (item.code || title)} onClick={(e) => { e.stopPropagation(); setFormError(""); setEditingItem(item); setShowForm(true); }} className="w-7 h-7 flex items-center justify-center rounded-md text-slate-400 hover:bg-slate-100"><Edit size={14} /></button>}
                         {can(moduleName, "delete") && <button onClick={async (e) => { e.stopPropagation(); if (await confirmAppAction(lang === "vi" ? "Xóa bản ghi này?" : "Delete this record?", { destructive: true })) void handleDelete(item) }} className="w-7 h-7 flex items-center justify-center rounded-md text-red-400 hover:bg-red-50 hover:text-red-500"><X size={14} /></button>}
                   </div>
                 </td>}
@@ -720,11 +765,11 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
       </div>
       
       {showForm && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={closeForm}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3.5 border-b" style={{ borderColor: "var(--border)" }}>
               <h2 className="text-sm font-semibold">{editingItem ? (lang === "vi" ? "Sửa " + title : "Edit " + title) : (lang === "vi" ? "Thêm " + title : "Add " + title)}</h2>
-              <button onClick={() => setShowForm(false)} className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"><X size={14} /></button>
+              <button onClick={closeForm} className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"><X size={14} /></button>
             </div>
             <form onSubmit={async e => {
               e.preventDefault();
@@ -733,17 +778,27 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
               columns.filter((c: any) => !c.readOnly).forEach((c: any) => {
                 newItem[c.key] = fd.get(c.key) || "";
               });
-              if (await handleUpsert(newItem)) setShowForm(false)
+              if (saving) return
+              setSaving(true)
+              setFormError("")
+              try {
+                if (await handleUpsert(newItem)) setShowForm(false)
+              } catch (error: any) {
+                setFormError(entryError(error, lang === "vi"))
+              } finally {
+                setSaving(false)
+              }
             }}>
-              <div className="p-5 grid grid-cols-2 gap-3 max-h-[70vh] overflow-y-auto">
+              <fieldset disabled={saving} className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60dvh] overflow-y-auto">
                 {columns.filter((c: any) => !c.readOnly).map((c: any) => {
                   const fkKeyNames = ["customer", "supplier", "warehouse", "category", "brand", "unit"]
                   const isFkSelector = fkKeyNames.includes(c.key) || Boolean(c.optionsKey)
                   const inputType = c.type || (/(amount|price|cost|total|debt|credit|capacity|qty|quantity)/i.test(c.key) ? "number" : (/(email)/i.test(c.key) ? "email" : "text"))
                   const defaultValue = editingItem ? editingItem[c.key] ?? "" : ""
+                  const required = (entry || templateFile === "categories") && ["code", "name"].includes(c.key)
                   return (
-                    <div key={c.key}>
-                      <label className="block text-[11px] font-medium text-slate-600 mb-1">{c.label}</label>
+                    <div className="min-w-0" key={c.key}>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">{c.label}{required && " *"}</label>
                       {c.type === "boolean" ? (
                         <select
                           name={c.key}
@@ -761,7 +816,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
                           className="w-full h-8 px-3 rounded-lg border text-xs outline-none bg-white"
                           style={{ borderColor: "var(--border)" }}
                         >
-                          {Array.from(new Set([defaultValue, ...getStatusOptions(lang)].filter(Boolean))).map(opt => (
+                          {Array.from(new Set([defaultValue, ...(isPagedMaster ? ["Active", "Inactive"] : getStatusOptions(lang))].filter(Boolean))).map(opt => (
                             <option key={opt} value={opt}>{opt}</option>
                           ))}
                         </select>
@@ -771,6 +826,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
                           name={c.key}
                           optionKey={c.optionsKey ?? c.key}
                           value={String(defaultValue)}
+                          valueLabel={[editingItem?.supplier_code, editingItem?.supplier_name].filter(Boolean).join(" · ")}
                           label={c.label}
                           lang={lang}
                           isDemo={isDemo}
@@ -780,8 +836,12 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
                         <input
                           name={c.key}
                           type={inputType}
+                          aria-label={c.label}
+                          required={required}
+                          min={c.key === "credit_limit" ? 0 : undefined}
+                          step={inputType === "number" ? "any" : undefined}
                           defaultValue={defaultValue}
-                          placeholder={fieldPlaceholder(lang, c.label)}
+                          placeholder={c.key === "credit_limit" ? "0" : fieldPlaceholder(lang, c.label)}
                           className="w-full h-8 px-3 rounded-lg border text-xs outline-none"
                           style={{ borderColor: "var(--border)" }}
                         />
@@ -789,10 +849,11 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
                     </div>
                   )
                 })}
-              </div>
+              </fieldset>
+              {formError && <p role="alert" className="px-5 pb-3 text-xs text-red-700">{formError}</p>}
               <div className="flex justify-end gap-2 px-5 py-3.5 border-t bg-slate-50" style={{ borderColor: "var(--border)" }}>
-                <button type="button" onClick={() => setShowForm(false)} className="h-8 px-4 rounded-lg border text-xs text-slate-600" style={{ borderColor: "var(--border)" }}>{t("cancel")}</button>
-                <button type="submit" className="h-8 px-4 rounded-lg bg-blue-600 text-white text-xs font-medium">{t("save")}</button>
+                <button type="button" onClick={closeForm} className="h-8 px-4 rounded-lg border text-xs text-slate-600" style={{ borderColor: "var(--border)" }}>{t("cancel")}</button>
+                <button type="submit" disabled={saving} className="h-8 px-4 rounded-lg bg-blue-600 text-white text-xs font-medium">{saving ? "…" : t("save")}</button>
               </div>
             </form>
           </div>
@@ -811,7 +872,7 @@ export function GenericCrudList({ title, data, setData, columns, templateCols, t
 }
 
 async function handleUpsertFor(templateFile: string, item: any, isDemo: boolean, profile: any) {
-  if (isDemo) return { error: null }
+  if (isDemo && !["customers", "suppliers", "warehouses", "categories"].includes(templateFile)) return { error: null }
   const ctx = { isDemo, orgId: profile?.org_id }
   switch (templateFile) {
     case "customers":
@@ -832,7 +893,7 @@ async function handleUpsertFor(templateFile: string, item: any, isDemo: boolean,
 }
 
 async function handleDeleteFor(templateFile: string, id: string, isDemo: boolean, profile: any) {
-  if (isDemo) return { error: null }
+  if (isDemo && !["customers", "suppliers", "warehouses", "categories"].includes(templateFile)) return { error: null }
   const ctx = { isDemo, orgId: profile?.org_id }
   switch (templateFile) {
     case "customers":
@@ -859,15 +920,15 @@ export function Customers() {
 
   const columns = lang === "vi" ? [
     { key: "code", label: "Mã KH" }, { key: "name", label: "Tên khách hàng" }, { key: "representative", label: "Người liên hệ" }, { key: "phone", label: "Điện thoại" },
-    { key: "email", label: "Email" }, { key: "tax_code", label: "MST" }, { key: "credit_limit", label: "Hạn mức TD", format: money },
+    { key: "address", label: "Địa chỉ" }, { key: "email", label: "Email" }, { key: "tax_code", label: "MST" }, { key: "credit_limit", label: "Hạn mức tín dụng", format: money },
     { key: "debt", label: "Công nợ", format: money, readOnly: true }, { key: "status", label: "Trạng thái", isStatus: true }
   ] : [
     { key: "code", label: "Code" }, { key: "name", label: "Customer Name" }, { key: "representative", label: "Contact Person" }, { key: "phone", label: "Phone" },
-    { key: "email", label: "Email" }, { key: "tax_code", label: "Tax Code" }, { key: "credit_limit", label: "Credit Limit", format: money },
+    { key: "address", label: "Address" }, { key: "email", label: "Email" }, { key: "tax_code", label: "Tax Code" }, { key: "credit_limit", label: "Credit Limit", format: money },
     { key: "debt", label: "Debt", format: money, readOnly: true }, { key: "status", label: "Status", isStatus: true }
   ];
 
-  return <GenericCrudList title={lang === "vi" ? "khách hàng" : "customer"} data={data} setData={setData} columns={columns} templateCols={["code", "name", "representative", "phone", "email", "tax_code", "credit_limit", "status"]} templateFile="customers" />;
+  return <GenericCrudList title={lang === "vi" ? "khách hàng" : "customer"} data={data} setData={setData} columns={columns} templateCols={["code", "name", "representative", "phone", "email", "tax_code", "credit_limit", "status", "address"]} templateFile="customers" />;
 }
 
 // --- Suppliers ---
@@ -876,17 +937,26 @@ export function Suppliers() {
   const { lang } = useLang();
   const [data, setData] = useState<any[]>([]);
 
+  const supplierName = {
+    key: "name", label: lang === "vi" ? "Tên nhà cung cấp" : "Supplier Name",
+    render: (row: any) => <>{row.name}
+      <a href={`?screen=categories&supplier=${encodeURIComponent(row.code)}`} target="_blank" rel="noreferrer"
+        className="mt-1 block w-fit text-[11px] font-medium text-blue-700 hover:underline">
+        {lang === "vi" ? "Xem danh mục" : "View categories"}
+      </a>
+    </>,
+  }
   const columns = lang === "vi" ? [
-    { key: "code", label: "Mã NCC" }, { key: "name", label: "Tên nhà cung cấp" }, { key: "phone", label: "Điện thoại" },
-    { key: "email", label: "Email" }, { key: "tax_code", label: "MST" }, { key: "debt", label: "Công nợ", format: money, readOnly: true },
+    { key: "code", label: "Mã NCC" }, supplierName, { key: "phone", label: "Điện thoại" },
+    { key: "address", label: "Địa chỉ" }, { key: "email", label: "Email" }, { key: "tax_code", label: "MST" }, { key: "debt", label: "Công nợ", format: money, readOnly: true },
     { key: "status", label: "Trạng thái", isStatus: true }
   ] : [
-    { key: "code", label: "Code" }, { key: "name", label: "Supplier Name" }, { key: "phone", label: "Phone" },
-    { key: "email", label: "Email" }, { key: "tax_code", label: "Tax Code" }, { key: "debt", label: "Debt", format: money, readOnly: true },
+    { key: "code", label: "Code" }, supplierName, { key: "phone", label: "Phone" },
+    { key: "address", label: "Address" }, { key: "email", label: "Email" }, { key: "tax_code", label: "Tax Code" }, { key: "debt", label: "Debt", format: money, readOnly: true },
     { key: "status", label: "Status", isStatus: true }
   ];
 
-  return <GenericCrudList title={lang === "vi" ? "nhà cung cấp" : "supplier"} data={data} setData={setData} columns={columns} templateCols={["code", "name", "phone", "email", "tax_code", "status"]} templateFile="suppliers" />;
+  return <GenericCrudList title={lang === "vi" ? "nhà cung cấp" : "supplier"} data={data} setData={setData} columns={columns} templateCols={["code", "name", "phone", "email", "tax_code", "status", "address"]} templateFile="suppliers" />;
 }
 
 // --- Warehouses ---
@@ -1178,8 +1248,19 @@ export function InventoryAdjustment() {
 export function Categories() {
   const { lang } = useLang();
   const [data, setData] = useState<any[]>([]);
+  const supplierColumn = {
+    key: "default_supplier_id", label: lang === "vi" ? "NCC" : "Supplier", optionsKey: "supplier",
+    exportKey: "supplier_code",
+    render: (row: any) => row.supplier_code
+      ? <a href={`?screen=suppliers&search=${encodeURIComponent(row.supplier_code)}`} target="_blank" rel="noreferrer"
+          className="inline-block min-w-28 font-medium text-blue-700 hover:underline">
+          {row.supplier_name} <span className="block text-[10px] font-normal text-slate-500">{row.supplier_code}</span>
+        </a>
+      : <span className="text-slate-400">—</span>,
+  }
   const columns = lang === "vi" ? [
     { key: "code", label: "Mã" }, { key: "name", label: "Tên danh mục" },
+    supplierColumn,
     { key: "default_unit", label: "ĐVT", optionsKey: "unit" },
     { key: "default_purchase_price", label: "Giá nhập mặc định", type: "number", format: money },
     { key: "default_sale_price", label: "Giá bán mặc định", type: "number", format: money },
@@ -1188,6 +1269,7 @@ export function Categories() {
     { key: "status", label: "Trạng thái", isStatus: true }
   ] : [
     { key: "code", label: "Code" }, { key: "name", label: "Category" },
+    supplierColumn,
     { key: "default_unit", label: "Default unit", optionsKey: "unit" },
     { key: "default_purchase_price", label: "Default purchase price", type: "number", format: money },
     { key: "default_sale_price", label: "Default sale price", type: "number", format: money },
@@ -1200,7 +1282,7 @@ export function Categories() {
     data={data}
     setData={setData}
     columns={columns}
-    templateCols={["code", "name", "status", "default_unit", "default_purchase_price", "default_sale_price", "has_vat", "default_vat_rate"]}
+    templateCols={["code", "name", "status", "default_unit", "default_purchase_price", "default_sale_price", "has_vat", "default_vat_rate", "supplier_code"]}
     templateFile="categories"
     importAliases={categoryImportAliases}
     templateHeaders={categoryTemplateHeaders}

@@ -55,6 +55,8 @@ export default function ImportReview({
         r.keyValue,
         r.row.name,
         r.row.default_unit,
+        r.row.supplier_code,
+        r.row.supplier_name,
         ...r.issues,
       ].some((value) =>
         String(value ?? "")
@@ -203,6 +205,11 @@ export default function ImportReview({
                     )}
                     <span>{String(row.name ?? "")}</span>
                   </div>
+                  {row.supplier_code && (
+                    <div className="mt-1 text-slate-600">
+                      {vi ? "NCC" : "Supplier"} · {row.supplier_code} {row.supplier_name}
+                    </div>
+                  )}
                   {row.default_unit !== undefined && (
                     <div className="mt-1 text-slate-500">
                       {row.default_unit || "—"}

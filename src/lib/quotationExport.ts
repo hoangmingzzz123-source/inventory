@@ -157,13 +157,13 @@ function htmlLines(value: unknown) {
 
 const quotationColumns = [
   { label: "STT", width: "3%", excelWidth: 18 },
-  { label: "Hàng hóa đề xuất", width: "12%", excelWidth: 22 },
-  { label: "Hàng hóa cung cấp", width: "15%", excelWidth: 28 },
-  { label: "Quy cách / Nhãn hiệu", width: "13%", excelWidth: 24 },
+  { label: "Hàng hóa đề xuất", width: "11%", excelWidth: 22 },
+  { label: "Hàng hóa cung cấp", width: "14%", excelWidth: 28 },
+  { label: "Quy cách / Nhãn hiệu", width: "12%", excelWidth: 24 },
   { label: "Đơn vị", width: "5%", excelWidth: 10 },
-  { label: "KL", width: "5%", excelWidth: 9 },
+  { label: "Khối lượng", width: "9%", excelWidth: 16 },
   { label: "Đơn giá", width: "8%", excelWidth: 18 },
-  { label: "Thành tiền trước thuế", width: "11%", excelWidth: 18 },
+  { label: "Thành tiền trước thuế", width: "10%", excelWidth: 18 },
   { label: "VAT (%)", width: "5%", excelWidth: 10 },
   { label: "Tiền thuế", width: "8%", excelWidth: 15 },
   { label: "Thành tiền sau thuế", width: "10%", excelWidth: 18 },

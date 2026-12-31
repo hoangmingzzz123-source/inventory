@@ -15,6 +15,7 @@ export const categoryImportAliases: Record<string, string[]> = {
   code: ["CODE", "Mã", "Mã danh mục", "Mã hàng"],
   name: ["NAME", "Tên", "Tên danh mục", "Danh mục"],
   status: ["STATUS", "Tình trạng", "Hoạt động"],
+  supplier_code: ["NCC", "Mã nhà cung cấp", "Nhà cung cấp", "Supplier", "Supplier code"],
   default_unit: ["ĐVT", "DVT", "Đơn vị", "Đơn vị tính", "Đơn vị mặc định"],
   default_purchase_price: [
     "giá nhập",
@@ -41,6 +42,7 @@ export const categoryTemplateHeaders: Record<string, string> = {
   default_sale_price: "Giá bán mặc định",
   has_vat: "Có VAT",
   default_vat_rate: "Thuế suất VAT (%)",
+  supplier_code: "Mã NCC",
 }
 
 function parseLocalizedNumber(value: unknown) {
@@ -112,6 +114,9 @@ function normalizeCategoryImportRow(row: Record<string, any>) {
       .toUpperCase(),
     name: String(row.name ?? "").trim(),
     status,
+    supplier_code: String(row.supplier_code ?? "").trim(),
+    default_supplier_id: null as string | null,
+    supplier_name: "",
     default_unit: String(row.default_unit ?? "").trim(),
     default_purchase_price: parseLocalizedNumber(row.default_purchase_price),
     default_sale_price: parseLocalizedNumber(row.default_sale_price),
@@ -182,6 +187,7 @@ export type CategoryReferences = {
     default_unit?: string | null
   }[]
   units: Unit[]
+  suppliers?: { id?: string; code: string; name: string; status: string; source?: string }[]
 }
 export type MappedRow = {
   rowIndex: number
@@ -199,6 +205,14 @@ export function buildCategoryPreview(
   lang: string,
 ) {
   const vi = lang === "vi"
+  type Supplier = NonNullable<CategoryReferences["suppliers"]>[number]
+  const suppliers = new Map<string, Set<Supplier>>()
+  for (const supplier of refs.suppliers ?? []) {
+    for (const alias of [key(supplier.code), key(supplier.name)]) {
+      if (!suppliers.has(alias)) suppliers.set(alias, new Set())
+      suppliers.get(alias)!.add(supplier)
+    }
+  }
   const units = new Map<string, Set<Unit>>()
   for (const unit of refs.units) {
     for (const value of [unit.code, unit.name_vi, unit.name_en]) {
@@ -243,6 +257,18 @@ export function buildCategoryPreview(
       )
     }
     const issues = validateCategory(row, lang)
+    if (row.supplier_code) {
+      const candidates = suppliers.get(key(row.supplier_code))
+      const supplier = candidates?.size === 1 ? [...candidates][0] : undefined
+      if (!supplier || supplier.source === "dataDemo" || key(supplier.status) !== "active") {
+        issues.push(vi ? "NCC không tồn tại, bị trùng hoặc đã ngừng hoạt động. Kiểm tra mã NCC."
+          : "Missing, ambiguous or inactive supplier. Check the supplier code.")
+      } else {
+        row.default_supplier_id = supplier.id ?? supplier.code
+        row.supplier_code = supplier.code
+        row.supplier_name = supplier.name
+      }
+    }
     const generated = !row.code
     let isDuplicate = false
     if (generated) {
@@ -316,6 +342,8 @@ export function categoryServerError(
   let reason = match[2]
   if (/duplicate key|code already exists/i.test(reason))
     reason = vi ? "Mã danh mục đã tồn tại" : "Category code already exists"
+  else if (/supplier unavailable/i.test(reason))
+    reason = vi ? "Nhà cung cấp không còn khả dụng" : "Supplier unavailable"
   else if (/unit .*inactive|unit .*unavailable/i.test(reason))
     reason = vi
       ? "Đơn vị tính không tồn tại, không hoạt động hoặc không duy nhất"
